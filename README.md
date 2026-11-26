@@ -17,6 +17,8 @@ Clean-room, zero-GPU-cost **analytical Roofline, VRAM / KV-Cache memory-wall, an
 - **Zero-Backend Offline Interactive Dashboard (`web/index.html`)**:
   - Single-file HTML/CSS/SVG/JS instrument — double-click locally with no server or internet required.
   - Real-time log-log **Roofline diagram**, **memory composition stacked bar** against the OOM ceiling, **2K–64K KV-Cache scaling curve**, and click-to-apply **Pareto recipe table**.
+- **Empirical Apple Silicon Validation (`benchmarks/m4_kv_cache/`)**:
+  - Reproducible `llama.cpp` Metal benchmark harness and raw CSV measurements (`0 → 32K` context, `f16` vs. `q8_0` vs. `q4_0` KV-cache) documenting the `8K` de-quantization crossover and `2.04×` speedup at `32K` on Apple M4 (24GB).
 
 ## Quick Start
 
@@ -73,6 +75,7 @@ edge-roofline-lab/
 ├── roofline/       # Pure-Python analytical Roofline, KV-Cache, HF parser & Pareto engine
 ├── profiles/       # Public hardware & Hugging Face model JSON presets
 ├── web/            # Self-contained offline HTML/CSS/SVG/JS interactive visualizer
+├── benchmarks/     # Empirical on-device validation harnesses & raw CSV measurements
 ├── tests/          # Pytest unit tests + JS/Python numerical parity tests
 └── docs/           # First-principles equations & methodology notes
 ```
