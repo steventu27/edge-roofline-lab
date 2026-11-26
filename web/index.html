@@ -1,0 +1,2544 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>edge-roofline-lab — Edge AI Roofline, KV-Cache &amp; SVD Diagnostics</title>
+<style>
+  :root {
+    --bg-canvas: #0b0e14;
+    --bg-panel: #121720;
+    --bg-elevated: #181f2b;
+    --bg-input: #0e131b;
+    --border-subtle: #232d3d;
+    --border-strong: #334259;
+    --text-primary: #e8eef7;
+    --text-secondary: #98a8be;
+    --text-muted: #64758c;
+
+    --accent-amber: #f5a623;
+    --accent-cyan: #2dd4bf;
+    --accent-coral: #fb7185;
+    --accent-blue: #3b82f6;
+    --accent-magenta: #e879f9;
+    --accent-emerald: #10b981;
+    --accent-ochre: #fbbf24;
+    --accent-steel: #64748b;
+    --accent-crimson: #f43f5e;
+
+    --font-display: "Avenir Next", "SF Pro Display", "Segoe UI", system-ui, sans-serif;
+    --font-mono: "JetBrains Mono", "IBM Plex Mono", "SF Mono", "Menlo", "Consolas", monospace;
+    --radius-sm: 6px;
+    --radius-md: 10px;
+    --radius-lg: 14px;
+  }
+
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
+
+  html, body {
+    min-height: 100%;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: var(--font-display);
+    font-size: 14px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Subtle drafting-grid atmosphere */
+  body {
+    background-image:
+      radial-gradient(circle at 18% 0%, rgba(45, 212, 191, 0.06), transparent 40%),
+      radial-gradient(circle at 86% 8%, rgba(245, 166, 35, 0.06), transparent 36%),
+      linear-gradient(rgba(35, 45, 61, 0.22) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(35, 45, 61, 0.22) 1px, transparent 1px);
+    background-size: 100% 100%, 100% 100%, 36px 36px, 36px 36px;
+  }
+
+  .mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Header Instrument Bar */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 12px 24px;
+    background: rgba(11, 14, 20, 0.88);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .brand-mark {
+    width: 30px;
+    height: 30px;
+    border-radius: 7px;
+    background: linear-gradient(135deg, rgba(245, 166, 35, 0.2), rgba(45, 212, 191, 0.18));
+    border: 1px solid rgba(245, 166, 35, 0.45);
+    display: grid;
+    place-items: center;
+  }
+
+  .brand-title {
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-primary);
+  }
+
+  .brand-sub {
+    font-size: 11px;
+    color: var(--text-muted);
+    letter-spacing: 0.04em;
+  }
+
+  .topbar-right {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-elevated);
+    color: var(--text-secondary);
+  }
+
+  .pill-ok {
+    border-color: rgba(16, 185, 129, 0.5);
+    background: rgba(16, 185, 129, 0.12);
+    color: #34d399;
+  }
+
+  .pill-tight {
+    border-color: rgba(245, 158, 11, 0.55);
+    background: rgba(245, 158, 11, 0.14);
+    color: #fbbf24;
+  }
+
+  .pill-oom {
+    border-color: rgba(244, 63, 94, 0.7);
+    background: rgba(244, 63, 94, 0.16);
+    color: #fb7185;
+    animation: pulse-oom 1.8s ease-in-out infinite;
+  }
+
+  @keyframes pulse-oom {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(244, 63, 94, 0.25); }
+    50% { box-shadow: 0 0 0 6px rgba(244, 63, 94, 0); }
+  }
+
+  .btn {
+    cursor: pointer;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+    padding: 6px 12px;
+    border-radius: var(--radius-sm);
+    font-family: var(--font-display);
+    font-size: 12px;
+    font-weight: 600;
+    transition: all 0.15s ease;
+  }
+
+  .btn:hover {
+    border-color: var(--accent-cyan);
+    color: var(--accent-cyan);
+    background: rgba(45, 212, 191, 0.08);
+  }
+
+  .btn-accent {
+    border-color: rgba(245, 166, 35, 0.55);
+    background: rgba(245, 166, 35, 0.12);
+    color: var(--accent-amber);
+  }
+
+  .btn-accent:hover {
+    border-color: var(--accent-amber);
+    background: rgba(245, 166, 35, 0.22);
+    color: #ffd07a;
+  }
+
+  /* Main Workbench Layout */
+  .workbench {
+    max-width: 1580px;
+    margin: 0 auto;
+    padding: 18px 22px 36px;
+    display: grid;
+    grid-template-columns: 368px minmax(0, 1fr);
+    gap: 18px;
+    align-items: start;
+  }
+
+  @media (max-width: 1120px) {
+    .workbench {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  /* Panels */
+  .panel {
+    background: var(--bg-panel);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-lg);
+    padding: 16px;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.28);
+  }
+
+  .panel-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+
+  .panel-title {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.11em;
+    text-transform: uppercase;
+    color: var(--text-secondary);
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+
+  .panel-title::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 2px;
+    background: var(--accent-amber);
+    display: inline-block;
+  }
+
+  /* Left Control Rail */
+  .control-rail {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .field {
+    margin-bottom: 12px;
+  }
+
+  .field:last-child {
+    margin-bottom: 0;
+  }
+
+  .field-label {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    font-size: 12px;
+    color: var(--text-secondary);
+    margin-bottom: 6px;
+  }
+
+  .field-value {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--accent-cyan);
+  }
+
+  select, input[type="text"], textarea {
+    width: 100%;
+    background: var(--bg-input);
+    border: 1px solid var(--border-strong);
+    color: var(--text-primary);
+    border-radius: var(--radius-sm);
+    padding: 8px 10px;
+    font-family: var(--font-display);
+    font-size: 13px;
+    outline: none;
+    transition: border-color 0.15s;
+  }
+
+  select:focus, input[type="text"]:focus, textarea:focus {
+    border-color: var(--accent-cyan);
+  }
+
+  input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 6px;
+    border-radius: 999px;
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    outline: none;
+    cursor: pointer;
+  }
+
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 15px;
+    height: 15px;
+    border-radius: 50%;
+    background: var(--accent-cyan);
+    border: 2px solid #0b0e14;
+    box-shadow: 0 0 0 2px rgba(45, 212, 191, 0.35);
+    cursor: pointer;
+  }
+
+  .spec-strip {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+    margin-top: 8px;
+  }
+
+  .spec-chip {
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 6px 8px;
+  }
+
+  .spec-chip-k {
+    font-size: 10px;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+
+  .spec-chip-v {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--text-primary);
+    margin-top: 2px;
+  }
+
+  .segmented {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+    gap: 4px;
+    background: var(--bg-input);
+    padding: 3px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-subtle);
+  }
+
+  .seg-btn {
+    cursor: pointer;
+    border: none;
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 6px 4px;
+    border-radius: 4px;
+    transition: all 0.14s ease;
+  }
+
+  .seg-btn:hover {
+    color: var(--text-primary);
+  }
+
+  .seg-btn.active {
+    background: var(--bg-elevated);
+    color: var(--accent-cyan);
+    box-shadow: inset 0 0 0 1px rgba(45, 212, 191, 0.45);
+  }
+
+  .seg-btn.active-svd {
+    background: rgba(232, 121, 249, 0.16);
+    color: var(--accent-magenta);
+    box-shadow: inset 0 0 0 1px rgba(232, 121, 249, 0.55);
+  }
+
+  .chip-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+
+  .mini-chip {
+    cursor: pointer;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-input);
+    color: var(--text-secondary);
+    padding: 4px 8px;
+    border-radius: 4px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    transition: all 0.12s;
+  }
+
+  .mini-chip:hover, .mini-chip.active {
+    border-color: var(--accent-amber);
+    color: var(--accent-amber);
+    background: rgba(245, 166, 35, 0.12);
+  }
+
+  .toggle-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 7px 10px;
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    margin-bottom: 10px;
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+
+  .custom-hw-box {
+    background: rgba(245, 166, 35, 0.04);
+    border: 1px dashed rgba(245, 166, 35, 0.35);
+    border-radius: var(--radius-md);
+    padding: 10px 12px;
+    margin-top: 8px;
+    display: none;
+  }
+
+  .custom-hw-box.open {
+    display: block;
+  }
+
+  /* Telemetry Canvas (Right Side) */
+  .telemetry {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-width: 0;
+  }
+
+  /* KPI Hero Strip */
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  @media (max-width: 900px) {
+    .kpi-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  .kpi-card {
+    background: var(--bg-panel);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    padding: 14px 15px;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .kpi-card::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 2px;
+    background: var(--kpi-accent, var(--accent-cyan));
+    opacity: 0.8;
+  }
+
+  .kpi-label {
+    font-size: 10.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.09em;
+    color: var(--text-muted);
+  }
+
+  .kpi-main {
+    font-family: var(--font-mono);
+    font-size: 24px;
+    font-weight: 700;
+    color: var(--text-primary);
+    margin-top: 5px;
+    line-height: 1.15;
+  }
+
+  .kpi-sub {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    margin-top: 5px;
+  }
+
+  /* Charts Row */
+  .charts-two-col {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+    gap: 16px;
+  }
+
+  @media (max-width: 1320px) {
+    .charts-two-col {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  .svg-frame {
+    width: 100%;
+    display: block;
+    background: #0d1118;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+  }
+
+  /* Memory Wall Stacked Bar */
+  .mem-bar-wrap {
+    position: relative;
+    margin: 12px 0 14px;
+  }
+
+  .mem-track {
+    position: relative;
+    height: 36px;
+    background: #0c1017;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    overflow: hidden;
+    display: flex;
+  }
+
+  .mem-seg {
+    height: 100%;
+    transition: width 0.22s ease;
+    position: relative;
+    min-width: 0;
+  }
+
+  .mem-seg:hover {
+    filter: brightness(1.18);
+  }
+
+  .budget-marker {
+    position: absolute;
+    top: -7px;
+    bottom: -7px;
+    width: 2px;
+    background: var(--accent-crimson);
+    box-shadow: 0 0 10px rgba(244, 63, 94, 0.75);
+    pointer-events: none;
+    z-index: 4;
+  }
+
+  .budget-marker-label {
+    position: absolute;
+    top: -21px;
+    transform: translateX(-50%);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 700;
+    color: var(--accent-crimson);
+    white-space: nowrap;
+    background: rgba(18, 23, 32, 0.92);
+    padding: 1px 5px;
+    border-radius: 3px;
+    border: 1px solid rgba(244, 63, 94, 0.45);
+  }
+
+  .mem-legend {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 8px;
+    margin-top: 10px;
+  }
+
+  .legend-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 7px 10px;
+    font-size: 12px;
+  }
+
+  .legend-left {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    color: var(--text-secondary);
+  }
+
+  .swatch {
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+    flex-shrink: 0;
+  }
+
+  .svd-callout {
+    margin-top: 12px;
+    padding: 10px 12px;
+    border-radius: var(--radius-sm);
+    background: rgba(232, 121, 249, 0.08);
+    border: 1px solid rgba(232, 121, 249, 0.35);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    font-size: 12px;
+  }
+
+  /* Pareto Table */
+  .pareto-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 10px 14px;
+    border-radius: var(--radius-sm);
+    background: rgba(45, 212, 191, 0.07);
+    border: 1px solid rgba(45, 212, 191, 0.32);
+    margin-bottom: 12px;
+    font-size: 12.5px;
+  }
+
+  .pareto-banner.warn {
+    background: rgba(244, 63, 94, 0.09);
+    border-color: rgba(244, 63, 94, 0.45);
+  }
+
+  .table-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+  }
+
+  th {
+    text-align: left;
+    padding: 9px 11px;
+    background: var(--bg-elevated);
+    color: var(--text-muted);
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    border-bottom: 1px solid var(--border-subtle);
+    white-space: nowrap;
+  }
+
+  td {
+    padding: 8px 11px;
+    border-bottom: 1px solid rgba(35, 45, 61, 0.55);
+    white-space: nowrap;
+  }
+
+  tbody tr {
+    cursor: pointer;
+    transition: background 0.12s;
+  }
+
+  tbody tr:hover {
+    background: rgba(45, 212, 191, 0.07);
+  }
+
+  tbody tr.selected-row {
+    background: rgba(245, 166, 35, 0.1);
+  }
+
+  .badge {
+    display: inline-block;
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    margin-left: 5px;
+  }
+
+  .badge-rec {
+    background: rgba(45, 212, 191, 0.18);
+    color: var(--accent-cyan);
+    border: 1px solid rgba(45, 212, 191, 0.45);
+  }
+
+  .badge-fast {
+    background: rgba(245, 166, 35, 0.16);
+    color: var(--accent-amber);
+    border: 1px solid rgba(245, 166, 35, 0.45);
+  }
+
+  .badge-small {
+    background: rgba(232, 121, 249, 0.16);
+    color: var(--accent-magenta);
+    border: 1px solid rgba(232, 121, 249, 0.45);
+  }
+
+  /* Modal */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(6, 9, 14, 0.78);
+    backdrop-filter: blur(5px);
+    display: none;
+    place-items: center;
+    z-index: 60;
+    padding: 20px;
+  }
+
+  .modal-backdrop.open {
+    display: grid;
+  }
+
+  .modal {
+    width: 100%;
+    max-width: 640px;
+    background: var(--bg-panel);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-lg);
+    padding: 20px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+  }
+
+  .modal-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 14px;
+  }
+
+  .modal-error {
+    color: var(--accent-coral);
+    font-size: 12px;
+    margin-top: 8px;
+    min-height: 18px;
+  }
+
+  .footer-note {
+    text-align: center;
+    font-size: 11.5px;
+    color: var(--text-muted);
+    padding: 8px 0 4px;
+  }
+
+  .hint {
+    font-size: 11px;
+    color: var(--text-muted);
+    margin-top: 4px;
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-mark" aria-hidden="true">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+        <path d="M3 19L11 8H21" stroke="#f5a623" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+        <circle cx="8" cy="12.5" r="2.6" fill="#2dd4bf"/>
+        <circle cx="17" cy="8" r="2.6" fill="#fb7185"/>
+      </svg>
+    </div>
+    <div>
+      <div class="brand-title">edge-roofline-lab <span class="mono" style="color:var(--accent-amber);font-size:11px;">v0.1</span></div>
+      <div class="brand-sub">Clean-Room Roofline, KV-Cache Memory Wall &amp; Quantization/SVD Diagnostics</div>
+    </div>
+  </div>
+  <div class="topbar-right">
+    <span id="modality-pill" class="pill mono">LLM</span>
+    <span id="oom-pill" class="pill pill-ok mono">OK</span>
+    <button id="open-hf-modal" class="btn btn-accent">+ HF config.json</button>
+    <button id="reset-btn" class="btn">Reset</button>
+  </div>
+</header>
+
+<main class="workbench">
+  <!-- LEFT CONTROL RAIL -->
+  <aside class="control-rail">
+    <!-- Model Panel -->
+    <section class="panel">
+      <div class="panel-header">
+        <div class="panel-title">Model Architecture</div>
+        <span id="hf-repo-tag" class="mono" style="font-size:11px;color:var(--text-muted);"></span>
+      </div>
+      <div class="field">
+        <select id="model-select" aria-label="Select model preset"></select>
+      </div>
+      <div class="spec-strip">
+        <div class="spec-chip">
+          <div class="spec-chip-k">Orig Params</div>
+          <div id="spec-params" class="spec-chip-v">—</div>
+        </div>
+        <div class="spec-chip">
+          <div class="spec-chip-k">Attention</div>
+          <div id="spec-attn" class="spec-chip-v">—</div>
+        </div>
+        <div class="spec-chip">
+          <div class="spec-chip-k">Vocab Size</div>
+          <div id="spec-vocab" class="spec-chip-v">—</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Hardware Panel -->
+    <section class="panel">
+      <div class="panel-header">
+        <div class="panel-title">Target Hardware / NPU</div>
+        <span id="hw-mem-type" class="mono" style="font-size:11px;color:var(--text-muted);"></span>
+      </div>
+      <div class="field">
+        <select id="hardware-select" aria-label="Select hardware profile"></select>
+      </div>
+      <div class="toggle-row">
+        <span>Custom Edge NPU / SoC Sliders</span>
+        <input type="checkbox" id="custom-hw-toggle" style="accent-color: var(--accent-amber); width:16px; height:16px; cursor:pointer;" />
+      </div>
+      <div id="custom-hw-box" class="custom-hw-box">
+        <div class="field">
+          <div class="field-label">
+            <span>Memory Bandwidth</span>
+            <span id="custom-bw-val" class="field-value">102 GB/s</span>
+          </div>
+          <input type="range" id="custom-bw" min="20" max="1000" step="2" value="102" />
+        </div>
+        <div class="field">
+          <div class="field-label">
+            <span>Peak Compute (INT8 TOPS)</span>
+            <span id="custom-tops-val" class="field-value">80 TOPS</span>
+          </div>
+          <input type="range" id="custom-tops" min="5" max="500" step="1" value="80" />
+        </div>
+        <div class="field">
+          <div class="field-label">
+            <span>Total RAM / VRAM</span>
+            <span id="custom-ram-val" class="field-value">12 GB</span>
+          </div>
+          <input type="range" id="custom-ram" min="4" max="64" step="1" value="12" />
+        </div>
+        <div class="field">
+          <div class="field-label">
+            <span>Usable Budget Ratio</span>
+            <span id="custom-ratio-val" class="field-value">75%</span>
+          </div>
+          <input type="range" id="custom-ratio" min="35" max="95" step="1" value="75" />
+        </div>
+      </div>
+      <div class="spec-strip">
+        <div class="spec-chip">
+          <div class="spec-chip-k">Bandwidth</div>
+          <div id="spec-bw" class="spec-chip-v">—</div>
+        </div>
+        <div class="spec-chip">
+          <div class="spec-chip-k">FP16 / INT8</div>
+          <div id="spec-compute" class="spec-chip-v">—</div>
+        </div>
+        <div class="spec-chip">
+          <div class="spec-chip-k">Usable Mem</div>
+          <div id="spec-usable" class="spec-chip-v">—</div>
+        </div>
+      </div>
+      <p id="hw-notes" class="hint" style="margin-top:8px;"></p>
+    </section>
+
+    <!-- Workload & Memory Budget Panel -->
+    <section class="panel">
+      <div class="panel-header">
+        <div class="panel-title">Context &amp; Budget</div>
+      </div>
+      <div class="field">
+        <div class="field-label">
+          <span>Context Length (S)</span>
+          <span id="ctx-val" class="field-value">8,192 tok</span>
+        </div>
+        <input type="range" id="ctx-slider" min="512" max="65536" step="512" value="8192" />
+        <div class="chip-row" style="margin-top:7px;" id="ctx-presets">
+          <button class="mini-chip" data-ctx="2048">2K</button>
+          <button class="mini-chip" data-ctx="4096">4K</button>
+          <button class="mini-chip active" data-ctx="8192">8K</button>
+          <button class="mini-chip" data-ctx="16384">16K</button>
+          <button class="mini-chip" data-ctx="32768">32K</button>
+          <button class="mini-chip" data-ctx="65536">64K</button>
+        </div>
+      </div>
+      <div class="field">
+        <div class="field-label">
+          <span>Prefill Prompt Length</span>
+          <span id="prefill-val" class="field-value">2,048 tok</span>
+        </div>
+        <input type="range" id="prefill-slider" min="128" max="16384" step="128" value="2048" />
+      </div>
+      <div class="field">
+        <div class="field-label">
+          <span>Batch Size (B)</span>
+          <span id="batch-val" class="field-value">1</span>
+        </div>
+        <input type="range" id="batch-slider" min="1" max="16" step="1" value="1" />
+      </div>
+      <div class="field">
+        <div class="field-label">
+          <span>Target Memory Budget</span>
+          <span id="budget-val" class="field-value">18.0 GB</span>
+        </div>
+        <input type="range" id="budget-slider" min="1.0" max="48.0" step="0.2" value="18.0" />
+      </div>
+    </section>
+
+    <!-- Quantization & Rank-Adaptive SVD Panel -->
+    <section class="panel">
+      <div class="panel-header">
+        <div class="panel-title">Quantization &amp; Vocab SVD</div>
+      </div>
+      <div class="field">
+        <div class="field-label"><span>Quick Recipe Presets</span></div>
+        <div class="chip-row" id="recipe-presets">
+          <button class="mini-chip" data-w="16" data-a="16" data-kv="16" data-v="16">FP16</button>
+          <button class="mini-chip" data-w="8" data-a="16" data-kv="8" data-v="8">W8A16+KV8</button>
+          <button class="mini-chip active" data-w="4" data-a="16" data-kv="8" data-v="8">W4A16+KV8</button>
+          <button class="mini-chip" data-w="4" data-a="8" data-kv="8" data-v="8">W4A8+KV8</button>
+          <button class="mini-chip" data-w="4" data-a="8" data-kv="4" data-v="4">INT4+KV4</button>
+        </div>
+      </div>
+
+      <div class="field">
+        <div class="field-label"><span>Backbone Weights</span><span id="w-bits-label" class="field-value">W4</span></div>
+        <div class="segmented" data-group="weightBits">
+          <button class="seg-btn" data-val="16">FP16</button>
+          <button class="seg-btn" data-val="8">INT8</button>
+          <button class="seg-btn active" data-val="4">INT4</button>
+        </div>
+      </div>
+
+      <div class="field">
+        <div class="field-label"><span>Activation / Compute Precision</span><span id="a-bits-label" class="field-value">A16</span></div>
+        <div class="segmented" data-group="actBits">
+          <button class="seg-btn active" data-val="16">FP16</button>
+          <button class="seg-btn" data-val="8">INT8</button>
+        </div>
+      </div>
+
+      <div class="field">
+        <div class="field-label"><span>KV-Cache Precision</span><span id="kv-bits-label" class="field-value">KV8</span></div>
+        <div class="segmented" data-group="kvBits">
+          <button class="seg-btn" data-val="16">KV16</button>
+          <button class="seg-btn active" data-val="8">KV8</button>
+          <button class="seg-btn" data-val="4">KV4</button>
+        </div>
+      </div>
+
+      <div class="field">
+        <div class="field-label"><span>Vocab / Embedding Precision</span><span id="v-bits-label" class="field-value">8-bit</span></div>
+        <div class="segmented" data-group="vocabBits">
+          <button class="seg-btn" data-val="16">FP16</button>
+          <button class="seg-btn active" data-val="8">INT8</button>
+          <button class="seg-btn" data-val="4">INT4</button>
+        </div>
+      </div>
+
+      <div class="field">
+        <div class="field-label">
+          <span style="color:var(--accent-magenta);font-weight:600;">Rank-Adaptive SVD (Vocab/Codebook)</span>
+          <span id="svd-ratio-label" class="field-value" style="color:var(--accent-magenta);">1.0x</span>
+        </div>
+        <div class="segmented" data-group="svdRank">
+          <button class="seg-btn active-svd" data-val="0">Full</button>
+          <button class="seg-btn" data-val="128">r=128</button>
+          <button class="seg-btn" data-val="64">r=64</button>
+          <button class="seg-btn" data-val="32">r=32</button>
+          <button class="seg-btn" data-val="16">r=16</button>
+        </div>
+      </div>
+    </section>
+  </aside>
+
+  <!-- RIGHT TELEMETRY CANVAS -->
+  <section class="telemetry">
+    <!-- KPI Strip -->
+    <div class="kpi-grid">
+      <div class="kpi-card" style="--kpi-accent: var(--accent-cyan);">
+        <div class="kpi-label">Decode Roofline Ceiling</div>
+        <div id="kpi-decode" class="kpi-main">—</div>
+        <div id="kpi-decode-sub" class="kpi-sub">—</div>
+      </div>
+      <div class="kpi-card" style="--kpi-accent: var(--accent-coral);">
+        <div class="kpi-label" id="kpi-prefill-label">Prefill Ceiling &amp; TTFT</div>
+        <div id="kpi-prefill" class="kpi-main">—</div>
+        <div id="kpi-prefill-sub" class="kpi-sub">—</div>
+      </div>
+      <div class="kpi-card" style="--kpi-accent: var(--accent-emerald);">
+        <div class="kpi-label">Total Memory &amp; Max Context</div>
+        <div id="kpi-mem" class="kpi-main">—</div>
+        <div id="kpi-mem-sub" class="kpi-sub">—</div>
+      </div>
+      <div class="kpi-card" style="--kpi-accent: var(--accent-magenta);">
+        <div class="kpi-label">Vocab vs. KV Share</div>
+        <div id="kpi-share" class="kpi-main">—</div>
+        <div id="kpi-share-sub" class="kpi-sub">—</div>
+      </div>
+    </div>
+
+    <!-- Memory Wall Stacked Bar Panel -->
+    <section class="panel">
+      <div class="panel-header">
+        <div class="panel-title">Memory Composition Breakdown (Weights vs. Vocab/Codebook vs. KV-Cache)</div>
+        <span id="mem-summary-right" class="mono" style="font-size:12px;color:var(--text-secondary);"></span>
+      </div>
+      <div class="mem-bar-wrap">
+        <div class="mem-track" id="mem-track">
+          <div id="seg-backbone" class="mem-seg" style="background:var(--accent-blue);" title="Transformer Backbone"></div>
+          <div id="seg-vocab" class="mem-seg" style="background:var(--accent-magenta);" title="Vocab / Embedding / Codebook"></div>
+          <div id="seg-frontend" class="mem-seg" style="background:var(--accent-ochre);" title="Vision / Audio Frontend"></div>
+          <div id="seg-kv" class="mem-seg" style="background:var(--accent-emerald);" title="KV-Cache"></div>
+          <div id="seg-act" class="mem-seg" style="background:var(--accent-steel);" title="Activations & Runtime"></div>
+        </div>
+        <div id="budget-marker" class="budget-marker">
+          <div id="budget-marker-label" class="budget-marker-label">Budget</div>
+        </div>
+      </div>
+      <div class="mem-legend" id="mem-legend"></div>
+      <div id="svd-callout" class="svd-callout"></div>
+    </section>
+
+    <!-- Roofline Plot + Context Curve Side-by-Side -->
+    <div class="charts-two-col">
+      <section class="panel">
+        <div class="panel-header">
+          <div class="panel-title">Log-Log Roofline Diagram (OPs/Byte vs. TOP/s)</div>
+          <span id="roofline-ridge-tag" class="mono" style="font-size:11.5px;color:var(--accent-amber);"></span>
+        </div>
+        <svg id="roofline-svg" class="svg-frame" viewBox="0 0 640 330" role="img" aria-label="Roofline diagram"></svg>
+      </section>
+
+      <section class="panel">
+        <div class="panel-header">
+          <div class="panel-title">KV-Cache &amp; Memory Wall Curve (2K → 64K)</div>
+          <span id="curve-maxctx-tag" class="mono" style="font-size:11.5px;color:var(--accent-emerald);"></span>
+        </div>
+        <svg id="context-svg" class="svg-frame" viewBox="0 0 490 330" role="img" aria-label="Context length memory curve"></svg>
+      </section>
+    </div>
+
+    <!-- Pareto Frontier Recommender Panel -->
+    <section class="panel">
+      <div class="panel-header">
+        <div class="panel-title">Pareto-Optimal Compression Recipes (Click Any Row to Apply)</div>
+        <span id="pareto-count-tag" class="mono" style="font-size:11.5px;color:var(--text-muted);"></span>
+      </div>
+      <div id="pareto-banner" class="pareto-banner"></div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Recipe</th>
+              <th>Total GB</th>
+              <th>Vocab GB</th>
+              <th>KV GB</th>
+              <th>Decode tok/s</th>
+              <th id="pareto-rtf-col">Prefill tok/s</th>
+              <th>Quality Proxy</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody id="pareto-tbody"></tbody>
+        </table>
+      </div>
+      <p class="hint" style="margin-top:8px;">
+        Analytical quality proxy (0–100) reflects clean-room bit-width &amp; low-rank truncation heuristics for relative trade-off sorting, not empirical benchmark accuracy.
+      </p>
+    </section>
+
+    <div class="footer-note mono">
+      edge-roofline-lab · Clean-room analytical estimator (Apache-2.0) · 100% offline-capable · Zero GPU required
+    </div>
+  </section>
+</main>
+
+<!-- Custom HF config.json Modal -->
+<div id="hf-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="hf-modal-title">
+  <div class="modal">
+    <div class="modal-head">
+      <div id="hf-modal-title" class="panel-title" style="margin:0;">Load Any Hugging Face config.json</div>
+      <button id="close-hf-modal" class="btn">Close</button>
+    </div>
+    <div class="field">
+      <div class="field-label"><span>Option A — Fetch Public Repo (requires internet)</span></div>
+      <div style="display:flex;gap:8px;">
+        <input type="text" id="hf-repo-input" placeholder="e.g. Qwen/Qwen2.5-0.5B-Instruct or mistralai/Mistral-7B-v0.3" />
+        <button id="hf-fetch-btn" class="btn btn-accent" style="white-space:nowrap;">Fetch Hub</button>
+      </div>
+    </div>
+    <div class="field" style="margin-top:14px;">
+      <div class="field-label">
+        <span>Option B — Paste Raw config.json (100% Offline)</span>
+        <button id="hf-sample-btn" class="mini-chip">Insert Sample JSON</button>
+      </div>
+      <textarea id="hf-json-input" rows="10" class="mono" style="font-size:12px;" placeholder='{"model_type": "llama", "hidden_size": 4096, "num_hidden_layers": 32, "num_attention_heads": 32, "num_key_value_heads": 8, "intermediate_size": 14336, "vocab_size": 128256, "tie_word_embeddings": false}'></textarea>
+    </div>
+    <div id="hf-modal-error" class="modal-error mono"></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px;">
+      <button id="hf-apply-json-btn" class="btn btn-accent">Parse &amp; Analyze JSON</button>
+    </div>
+  </div>
+</div>
+
+<!-- Synced Preset Data (mirrors profiles/hardware_presets.json & profiles/model_presets.json) -->
+<script id="embedded-presets" type="application/json">
+{
+  "hardware": [
+    {
+      "id": "apple-m4-24gb",
+      "name": "Apple M4 (24GB UMA)",
+      "category": "Laptop / Desktop UMA",
+      "memory_type": "Unified LPDDR5X",
+      "total_memory_gb": 24.0,
+      "usable_memory_ratio": 0.75,
+      "memory_bandwidth_gbps": 120.0,
+      "peak_fp16_tflops": 8.6,
+      "peak_int8_tops": 38.0,
+      "peak_int4_tops": 38.0,
+      "notes": "Base Apple M4 (10-core GPU ~4.3 FP32 / ~8.6 FP16 TFLOPS est., 16-core Neural Engine 38 TOPS, 120 GB/s LPDDR5X). macOS default wired GPU budget ~75% of UMA."
+    },
+    {
+      "id": "apple-m3-16gb",
+      "name": "Apple M3 (16GB UMA)",
+      "category": "Laptop / Desktop UMA",
+      "memory_type": "Unified LPDDR5",
+      "total_memory_gb": 16.0,
+      "usable_memory_ratio": 0.75,
+      "memory_bandwidth_gbps": 100.0,
+      "peak_fp16_tflops": 8.2,
+      "peak_int8_tops": 18.0,
+      "peak_int4_tops": 18.0,
+      "notes": "Base Apple M3 (10-core GPU ~4.1 FP32 / ~8.2 FP16 TFLOPS est., 16-core Neural Engine 18 TOPS, 100 GB/s LPDDR5)."
+    },
+    {
+      "id": "apple-m3-8gb",
+      "name": "Apple M3 (8GB UMA)",
+      "category": "Laptop / Desktop UMA",
+      "memory_type": "Unified LPDDR5",
+      "total_memory_gb": 8.0,
+      "usable_memory_ratio": 0.67,
+      "memory_bandwidth_gbps": 100.0,
+      "peak_fp16_tflops": 8.2,
+      "peak_int8_tops": 18.0,
+      "peak_int4_tops": 18.0,
+      "notes": "Entry 8GB Apple M3 laptop. Tight macOS wired memory ceiling (~5.4 GB usable) makes 7B-8B models prone to swap/OOM."
+    },
+    {
+      "id": "apple-m2-16gb",
+      "name": "Apple M2 (16GB UMA)",
+      "category": "Laptop / Desktop UMA",
+      "memory_type": "Unified LPDDR5",
+      "total_memory_gb": 16.0,
+      "usable_memory_ratio": 0.75,
+      "memory_bandwidth_gbps": 100.0,
+      "peak_fp16_tflops": 7.2,
+      "peak_int8_tops": 15.8,
+      "peak_int4_tops": 15.8,
+      "notes": "Base Apple M2 (10-core GPU ~3.6 FP32 / ~7.2 FP16 TFLOPS est., 16-core Neural Engine 15.8 TOPS, 100 GB/s LPDDR5)."
+    },
+    {
+      "id": "apple-m2-8gb",
+      "name": "Apple M2 (8GB UMA)",
+      "category": "Laptop / Desktop UMA",
+      "memory_type": "Unified LPDDR5",
+      "total_memory_gb": 8.0,
+      "usable_memory_ratio": 0.67,
+      "memory_bandwidth_gbps": 100.0,
+      "peak_fp16_tflops": 7.2,
+      "peak_int8_tops": 15.8,
+      "peak_int4_tops": 15.8,
+      "notes": "Entry 8GB Apple M2 laptop (100 GB/s LPDDR5, ~5.4 GB usable ML budget)."
+    },
+    {
+      "id": "apple-m1-16gb",
+      "name": "Apple M1 (16GB UMA)",
+      "category": "Laptop / Desktop UMA",
+      "memory_type": "Unified LPDDR4X",
+      "total_memory_gb": 16.0,
+      "usable_memory_ratio": 0.75,
+      "memory_bandwidth_gbps": 68.25,
+      "peak_fp16_tflops": 5.2,
+      "peak_int8_tops": 11.0,
+      "peak_int4_tops": 11.0,
+      "notes": "Base Apple M1 (8-core GPU ~2.6 FP32 / ~5.2 FP16 TFLOPS est., 16-core Neural Engine 11 TOPS, 68.25 GB/s LPDDR4X)."
+    },
+    {
+      "id": "apple-m1-8gb",
+      "name": "Apple M1 (8GB UMA)",
+      "category": "Laptop / Desktop UMA",
+      "memory_type": "Unified LPDDR4X",
+      "total_memory_gb": 8.0,
+      "usable_memory_ratio": 0.67,
+      "memory_bandwidth_gbps": 68.25,
+      "peak_fp16_tflops": 5.2,
+      "peak_int8_tops": 11.0,
+      "peak_int4_tops": 11.0,
+      "notes": "Entry 8GB Apple M1 laptop (68.25 GB/s LPDDR4X, ~5.4 GB usable ML budget)."
+    },
+    {
+      "id": "iphone-15-pro-max",
+      "name": "iPhone 15 Pro Max (A17 Pro, 8GB)",
+      "category": "Mobile SoC",
+      "memory_type": "Unified LPDDR5",
+      "total_memory_gb": 8.0,
+      "usable_memory_ratio": 0.55,
+      "memory_bandwidth_gbps": 51.2,
+      "peak_fp16_tflops": 4.3,
+      "peak_int8_tops": 35.0,
+      "peak_int4_tops": 35.0,
+      "notes": "Apple A17 Pro (6-core GPU ~2.15 FP32 / ~4.3 FP16 TFLOPS est., 16-core Neural Engine 35 TOPS, 51.2 GB/s 64-bit LPDDR5). Typical iOS app jetsam ceiling ~4.4 GB."
+    },
+    {
+      "id": "rtx-3080-10gb",
+      "name": "NVIDIA RTX 3080 (10GB GDDR6X)",
+      "category": "Discrete GPU",
+      "memory_type": "Discrete GDDR6X",
+      "total_memory_gb": 10.0,
+      "usable_memory_ratio": 0.90,
+      "memory_bandwidth_gbps": 760.0,
+      "peak_fp16_tflops": 119.0,
+      "peak_int8_tops": 238.0,
+      "peak_int4_tops": 476.0,
+      "notes": "NVIDIA Ampere GA102 (320-bit GDDR6X, 760 GB/s). Dense Tensor Core peaks (FP16 accumulate: 119 TFLOPS; dense INT8: 238 TOPS; dense INT4: 476 TOPS)."
+    },
+    {
+      "id": "rtx-3080-12gb",
+      "name": "NVIDIA RTX 3080 (12GB GDDR6X)",
+      "category": "Discrete GPU",
+      "memory_type": "Discrete GDDR6X",
+      "total_memory_gb": 12.0,
+      "usable_memory_ratio": 0.90,
+      "memory_bandwidth_gbps": 912.0,
+      "peak_fp16_tflops": 123.0,
+      "peak_int8_tops": 245.0,
+      "peak_int4_tops": 490.0,
+      "notes": "NVIDIA Ampere GA102 12GB variant (384-bit GDDR6X, 912 GB/s). Dense Tensor Core peaks (FP16: 123 TFLOPS; dense INT8: 245 TOPS; dense INT4: 490 TOPS)."
+    },
+    {
+      "id": "jetson-orin-nano-8gb",
+      "name": "Jetson Orin Nano (8GB, Standard)",
+      "category": "Edge / Embedded Module",
+      "memory_type": "Unified LPDDR5",
+      "total_memory_gb": 8.0,
+      "usable_memory_ratio": 0.78,
+      "memory_bandwidth_gbps": 68.0,
+      "peak_fp16_tflops": 10.0,
+      "peak_int8_tops": 20.0,
+      "peak_int4_tops": 40.0,
+      "notes": "NVIDIA Jetson Orin Nano 8GB (15W standard mode: 68 GB/s LPDDR5, 40 sparse / 20 dense INT8 TOPS, ~10 dense FP16 TFLOPS)."
+    },
+    {
+      "id": "jetson-orin-nano-super-8gb",
+      "name": "Jetson Orin Nano Super (8GB, 25W)",
+      "category": "Edge / Embedded Module",
+      "memory_type": "Unified LPDDR5",
+      "total_memory_gb": 8.0,
+      "usable_memory_ratio": 0.78,
+      "memory_bandwidth_gbps": 102.0,
+      "peak_fp16_tflops": 16.8,
+      "peak_int8_tops": 33.5,
+      "peak_int4_tops": 67.0,
+      "notes": "NVIDIA Jetson Orin Nano Super mode (25W: 102 GB/s LPDDR5, 67 sparse / 33.5 dense INT8 TOPS, ~16.8 dense FP16 TFLOPS)."
+    },
+    {
+      "id": "automotive-cockpit-npu",
+      "name": "Generic Automotive Cockpit NPU (16GB)",
+      "category": "Automotive / Edge NPU",
+      "memory_type": "Shared LPDDR5",
+      "total_memory_gb": 16.0,
+      "usable_memory_ratio": 0.50,
+      "memory_bandwidth_gbps": 102.4,
+      "peak_fp16_tflops": 25.0,
+      "peak_int8_tops": 100.0,
+      "peak_int4_tops": 200.0,
+      "notes": "Reference mid-high cockpit SoC NPU envelope (100 dense INT8 TOPS, 102.4 GB/s shared LPDDR5, 50% safety/OS memory partition)."
+    }
+  ],
+  "models": [
+    {
+      "id": "qwen3-1.7b",
+      "name": "Qwen3-1.7B",
+      "hf_repo": "Qwen/Qwen3-1.7B",
+      "modality": "llm",
+      "config": {
+        "architectures": ["Qwen3ForCausalLM"],
+        "model_type": "qwen3",
+        "hidden_size": 2048,
+        "num_hidden_layers": 28,
+        "num_attention_heads": 16,
+        "num_key_value_heads": 8,
+        "head_dim": 128,
+        "intermediate_size": 6144,
+        "vocab_size": 151936,
+        "max_position_embeddings": 40960,
+        "tie_word_embeddings": true
+      }
+    },
+    {
+      "id": "qwen3-8b",
+      "name": "Qwen3-8B",
+      "hf_repo": "Qwen/Qwen3-8B",
+      "modality": "llm",
+      "config": {
+        "architectures": ["Qwen3ForCausalLM"],
+        "model_type": "qwen3",
+        "hidden_size": 4096,
+        "num_hidden_layers": 36,
+        "num_attention_heads": 32,
+        "num_key_value_heads": 8,
+        "head_dim": 128,
+        "intermediate_size": 12288,
+        "vocab_size": 151936,
+        "max_position_embeddings": 40960,
+        "tie_word_embeddings": false
+      }
+    },
+    {
+      "id": "llama-3.2-3b",
+      "name": "Llama-3.2-3B",
+      "hf_repo": "meta-llama/Llama-3.2-3B",
+      "modality": "llm",
+      "config": {
+        "architectures": ["LlamaForCausalLM"],
+        "model_type": "llama",
+        "hidden_size": 3072,
+        "num_hidden_layers": 28,
+        "num_attention_heads": 24,
+        "num_key_value_heads": 8,
+        "head_dim": 128,
+        "intermediate_size": 8192,
+        "vocab_size": 128256,
+        "max_position_embeddings": 131072,
+        "tie_word_embeddings": true
+      }
+    },
+    {
+      "id": "whisper-large-v3-turbo",
+      "name": "Whisper-large-v3-turbo",
+      "hf_repo": "openai/whisper-large-v3-turbo",
+      "modality": "asr_enc_dec",
+      "config": {
+        "architectures": ["WhisperForConditionalGeneration"],
+        "model_type": "whisper",
+        "d_model": 1280,
+        "encoder_layers": 32,
+        "decoder_layers": 4,
+        "encoder_attention_heads": 20,
+        "decoder_attention_heads": 20,
+        "encoder_ffn_dim": 5120,
+        "decoder_ffn_dim": 5120,
+        "vocab_size": 51866,
+        "num_mel_bins": 128,
+        "max_source_positions": 1500,
+        "max_target_positions": 448,
+        "tie_word_embeddings": true
+      }
+    },
+    {
+      "id": "qwen3-asr-0.6b",
+      "name": "Qwen3-ASR-0.6B",
+      "hf_repo": "Qwen/Qwen3-ASR-0.6B",
+      "modality": "asr_llm",
+      "config": {
+        "architectures": ["Qwen3ASRForConditionalGeneration"],
+        "model_type": "qwen3_asr",
+        "thinker_config": {
+          "audio_config": {
+            "d_model": 896,
+            "encoder_layers": 18,
+            "encoder_attention_heads": 14,
+            "encoder_ffn_dim": 3584,
+            "num_mel_bins": 128,
+            "output_dim": 1024,
+            "max_source_positions": 1500
+          },
+          "text_config": {
+            "hidden_size": 1024,
+            "num_hidden_layers": 28,
+            "num_attention_heads": 16,
+            "num_key_value_heads": 8,
+            "head_dim": 128,
+            "intermediate_size": 3072,
+            "vocab_size": 151936,
+            "max_position_embeddings": 32768,
+            "tie_word_embeddings": true
+          }
+        }
+      }
+    },
+    {
+      "id": "qwen2.5-vl-3b",
+      "name": "Qwen2.5-VL-3B",
+      "hf_repo": "Qwen/Qwen2.5-VL-3B-Instruct",
+      "modality": "vlm",
+      "config": {
+        "architectures": ["Qwen2_5_VLForConditionalGeneration"],
+        "model_type": "qwen2_5_vl",
+        "hidden_size": 2048,
+        "num_hidden_layers": 36,
+        "num_attention_heads": 16,
+        "num_key_value_heads": 2,
+        "head_dim": 128,
+        "intermediate_size": 11008,
+        "vocab_size": 151936,
+        "max_position_embeddings": 128000,
+        "tie_word_embeddings": true,
+        "vision_config": {
+          "depth": 32,
+          "hidden_size": 1280,
+          "intermediate_size": 3420,
+          "num_heads": 16,
+          "in_chans": 3,
+          "patch_size": 14,
+          "spatial_merge_size": 2,
+          "out_hidden_size": 2048
+        }
+      }
+    }
+  ]
+}
+</script>
+
+<script>
+(() => {
+  "use strict";
+
+  const BYTES_PER_GIB = 1024 ** 3;
+  const CONTEXT_GRID = [2048, 4096, 8192, 16384, 32768, 65536];
+  const NON_GATED_TYPES = new Set([
+    "gpt2", "gpt_neo", "gpt_neox", "gptj", "opt", "bloom", "falcon", "whisper", "bert", "roberta", "bart"
+  ]);
+
+  const PRESETS = JSON.parse(document.getElementById("embedded-presets").textContent);
+
+  /* =========================================================================
+   * 1. Clean-Room HF config.json Parser (exact parity with roofline/hf_parser.py)
+   * ========================================================================= */
+  function firstInt(obj, keys, defVal = null) {
+    for (const k of keys) {
+      if (obj && obj[k] !== undefined && obj[k] !== null) return parseInt(obj[k], 10);
+    }
+    if (defVal !== null) return defVal;
+    throw new Error(`Missing required integer field (tried: ${keys.join(", ")})`);
+  }
+
+  function parseHFConfig(config, meta = {}) {
+    if (!config || typeof config !== "object" || Array.isArray(config)) {
+      throw new Error("config.json must be a JSON object.");
+    }
+    const modelType = String(config.model_type || "").toLowerCase();
+    const name = meta.name || meta.hf_repo || config._name_or_path || modelType || "Custom HF Model";
+    const id = meta.id || name.toLowerCase().replace(/[\/\s]+/g, "-");
+    const hfRepo = meta.hf_repo || "";
+
+    // Whisper encoder-decoder ASR
+    if (modelType === "whisper" || ("encoder_layers" in config && "decoder_layers" in config && "d_model" in config)) {
+      const d = firstInt(config, ["d_model", "hidden_size"]);
+      const encL = firstInt(config, ["encoder_layers"]);
+      const decL = firstInt(config, ["decoder_layers"]);
+      const encH = firstInt(config, ["encoder_attention_heads"], Math.floor(d / 64));
+      const decH = firstInt(config, ["decoder_attention_heads"], encH);
+      const encFfn = firstInt(config, ["encoder_ffn_dim"], 4 * d);
+      const decFfn = firstInt(config, ["decoder_ffn_dim"], 4 * d);
+      const vocab = firstInt(config, ["vocab_size"], 51866);
+      const mel = firstInt(config, ["num_mel_bins"], 128);
+      const maxSrc = firstInt(config, ["max_source_positions"], 1500);
+      const maxTgt = firstInt(config, ["max_target_positions"], 448);
+      const tie = config.tie_word_embeddings !== undefined ? Boolean(config.tie_word_embeddings) : true;
+      const convParams = (mel * d * 3 + d) + (d * d * 3 + d);
+      const posParams = maxSrc * d + maxTgt * d;
+      return attachAttentionLabel({
+        model_id: id, name, modality: "asr_enc_dec", hf_repo: hfRepo,
+        hidden_size: d, num_hidden_layers: decL, num_attention_heads: decH, num_key_value_heads: decH,
+        head_dim: Math.floor(d / decH), intermediate_size: decFfn, vocab_size: vocab,
+        tie_word_embeddings: tie, gated_mlp: false, has_cross_attention: true,
+        max_position_embeddings: maxTgt, audio_chunk_seconds: 30.0, speech_tokens_per_sec: 3.0,
+        frontend: {
+          kind: "audio", num_layers: encL, hidden_size: d, num_heads: encH,
+          intermediate_size: encFfn, gated_mlp: false, extra_params: convParams + posParams, default_tokens: maxSrc
+        }
+      });
+    }
+
+    const root = config.thinker_config || config;
+    const textCfg = root.text_config || root;
+    const hiddenSize = firstInt(textCfg, ["hidden_size", "n_embd", "d_model"]);
+    const numLayers = firstInt(textCfg, ["num_hidden_layers", "n_layer", "num_layers"]);
+    const numHeads = firstInt(textCfg, ["num_attention_heads", "n_head", "num_heads"]);
+    const numKvHeads = firstInt(textCfg, ["num_key_value_heads", "num_kv_heads", "n_head_kv"], numHeads);
+    const headDim = firstInt(textCfg, ["head_dim"], Math.floor(hiddenSize / numHeads));
+    const interSize = firstInt(textCfg, ["intermediate_size", "n_inner", "ffn_dim"], 4 * hiddenSize);
+    const vocabSize = firstInt(textCfg, ["vocab_size"], firstInt(config, ["vocab_size"], 32000));
+    const maxPos = firstInt(textCfg, ["max_position_embeddings", "n_positions", "seq_length"], 32768);
+    const tie = Boolean(textCfg.tie_word_embeddings !== undefined ? textCfg.tie_word_embeddings : (config.tie_word_embeddings || false));
+    const textType = String(textCfg.model_type || modelType).toLowerCase();
+    const gatedMlp = !NON_GATED_TYPES.has(textType);
+
+    let frontend = null;
+    let modality = "llm";
+    const audioCfg = root.audio_config || config.audio_config;
+    const visionCfg = root.vision_config || config.vision_config;
+
+    if (audioCfg && typeof audioCfg === "object") {
+      const dEnc = firstInt(audioCfg, ["d_model", "hidden_size"]);
+      const layers = firstInt(audioCfg, ["encoder_layers", "num_hidden_layers", "depth"]);
+      const heads = firstInt(audioCfg, ["encoder_attention_heads", "num_attention_heads", "num_heads"], Math.max(1, Math.floor(dEnc / 64)));
+      const ffn = firstInt(audioCfg, ["encoder_ffn_dim", "intermediate_size"], 4 * dEnc);
+      const mel = firstInt(audioCfg, ["num_mel_bins"], 128);
+      const outDim = firstInt(audioCfg, ["output_dim"], hiddenSize);
+      const maxSrc = firstInt(audioCfg, ["max_source_positions"], 1500);
+      frontend = {
+        kind: "audio", num_layers: layers, hidden_size: dEnc, num_heads: heads,
+        intermediate_size: ffn, gated_mlp: false,
+        extra_params: (mel * dEnc * 3) + (dEnc * dEnc * 3) + (dEnc * dEnc) + (dEnc * outDim),
+        default_tokens: maxSrc
+      };
+      modality = "asr_llm";
+    } else if (visionCfg && typeof visionCfg === "object") {
+      const dVis = firstInt(visionCfg, ["hidden_size", "embed_dim", "d_model"], 1152);
+      const layers = firstInt(visionCfg, ["depth", "num_hidden_layers", "num_layers"], 24);
+      const heads = firstInt(visionCfg, ["num_heads", "num_attention_heads"], Math.max(1, Math.floor(dVis / 64)));
+      const ffn = firstInt(visionCfg, ["intermediate_size", "mlp_dim"], 4 * dVis);
+      const patch = firstInt(visionCfg, ["patch_size"], 14);
+      const chans = firstInt(visionCfg, ["in_chans", "num_channels"], 3);
+      const merge = firstInt(visionCfg, ["spatial_merge_size"], 2);
+      const outDim = firstInt(visionCfg, ["out_hidden_size"], hiddenSize);
+      const mergedDim = dVis * merge * merge;
+      frontend = {
+        kind: "vision", num_layers: layers, hidden_size: dVis, num_heads: heads,
+        intermediate_size: ffn, gated_mlp: ffn < Math.floor(3.2 * dVis),
+        extra_params: (chans * patch * patch * dVis) + (mergedDim * mergedDim) + (mergedDim * outDim),
+        default_tokens: 576
+      };
+      modality = "vlm";
+    }
+
+    return attachAttentionLabel({
+      model_id: id, name, modality, hf_repo: hfRepo,
+      hidden_size: hiddenSize, num_hidden_layers: numLayers,
+      num_attention_heads: numHeads, num_key_value_heads: numKvHeads,
+      head_dim: headDim, intermediate_size: interSize, vocab_size: vocabSize,
+      tie_word_embeddings: tie, gated_mlp: gatedMlp, has_cross_attention: false,
+      max_position_embeddings: maxPos, audio_chunk_seconds: 30.0, speech_tokens_per_sec: 3.0,
+      frontend
+    });
+  }
+
+  function attachAttentionLabel(m) {
+    if (m.num_key_value_heads === 1) m.attention_type = "MQA";
+    else if (m.num_key_value_heads < m.num_attention_heads) m.attention_type = `GQA (${m.num_attention_heads}:${m.num_key_value_heads})`;
+    else m.attention_type = `MHA (${m.num_attention_heads})`;
+    return m;
+  }
+
+  /* =========================================================================
+   * 2. Analytical Roofline & Memory Engine (exact parity with roofline/engine.py)
+   * ========================================================================= */
+  function effectiveBits(rawBits, groupSize = 128) {
+    return (rawBits <= 4.0 && groupSize > 0) ? rawBits + (32.0 / groupSize) : rawBits;
+  }
+
+  function effectiveComputeTops(hw, weightBits, actBits) {
+    if (actBits >= 16) return [hw.peak_fp16_tflops, "FP16"];
+    if (actBits <= 4 && weightBits <= 4 && hw.peak_int4_tops > 0) return [hw.peak_int4_tops, "INT4"];
+    if (actBits <= 8 && hw.peak_int8_tops > 0) return [hw.peak_int8_tops, weightBits <= 4 ? "INT8 (W4A8)" : "INT8"];
+    return [hw.peak_fp16_tflops, "FP16"];
+  }
+
+  function countBackboneParams(m) {
+    const d = m.hidden_size;
+    const qDim = m.num_attention_heads * m.head_dim;
+    const kvDim = m.num_key_value_heads * m.head_dim;
+    const selfAttn = (d * qDim) + (2 * d * kvDim) + (qDim * d);
+    const crossAttn = m.has_cross_attention ? ((d * qDim) + (2 * d * kvDim) + (qDim * d)) : 0;
+    const mlp = (m.gated_mlp ? 3 : 2) * d * m.intermediate_size;
+    const norms = (m.has_cross_attention ? 3 : 2) * d;
+    return m.num_hidden_layers * (selfAttn + crossAttn + mlp + norms) + d;
+  }
+
+  function countVocabParams(m, svdRank) {
+    const tables = m.tie_word_embeddings ? 1 : 2;
+    const perTableOrig = m.vocab_size * m.hidden_size;
+    let perTableEff = perTableOrig;
+    if (svdRank && svdRank > 0) {
+      const r = Math.min(svdRank, m.hidden_size);
+      perTableEff = Math.min(perTableOrig, r * (m.vocab_size + m.hidden_size));
+    }
+    return [tables * perTableOrig, tables * perTableEff, perTableEff];
+  }
+
+  function countFrontendParams(m) {
+    if (!m.frontend) return 0;
+    const f = m.frontend;
+    const d = f.hidden_size;
+    return f.num_layers * (4 * d * d + (f.gated_mlp ? 3 : 2) * d * f.intermediate_size + 2 * d) + f.extra_params + d;
+  }
+
+  function estimateQualityProxy(m, recipe) {
+    let score = 100.0;
+    const w = recipe.weight_bits;
+    if (w < 16.0) {
+      if (w >= 8.0) score -= 0.5 * (16.0 - w) / 8.0;
+      else if (w >= 4.0) score -= 0.5 + 2.3 * (8.0 - w) / 4.0;
+      else score -= 2.8 + 5.0 * (4.0 - w);
+    }
+    if (recipe.activation_bits <= 4) score -= 3.5;
+    else if (recipe.activation_bits <= 8) score -= 0.7;
+
+    const kv = recipe.kv_bits;
+    if (kv < 16.0) {
+      if (kv >= 8.0) score -= 0.4 * (16.0 - kv) / 8.0;
+      else if (kv >= 4.0) score -= 0.4 + 1.5 * (8.0 - kv) / 4.0;
+      else score -= 1.9 + 3.0 * (4.0 - kv);
+    }
+    const vb = recipe.vocab_bits != null ? recipe.vocab_bits : w;
+    if (vb < 8.0) score -= 1.2 * (8.0 - vb) / 4.0;
+
+    if (recipe.vocab_svd_rank && recipe.vocab_svd_rank > 0) {
+      const r = Math.min(recipe.vocab_svd_rank, m.hidden_size);
+      const refDim = Math.min(m.hidden_size, 512);
+      score -= 12.0 * Math.exp(-0.022 * r) + 1.2 * Math.max(0.0, 1.0 - r / refDim);
+    }
+    return Math.round(Math.max(40.0, Math.min(100.0, score)) * 100) / 100;
+  }
+
+  function evalRooflinePhase(phase, flops, bytesMoved, tokensProcessed, hw, recipe) {
+    const [peakTops, precisionLabel] = effectiveComputeTops(hw, recipe.weight_bits, recipe.activation_bits);
+    const bwGbps = hw.memory_bandwidth_gbps;
+    const cOps = peakTops * 1e12;
+    const bwBps = bwGbps * 1e9;
+    const ridge = bwGbps > 0 ? (peakTops * 1000.0) / bwGbps : Infinity;
+    const ai = bytesMoved > 0 ? flops / bytesMoved : 0.0;
+    const attainableOps = Math.min(cOps, bwBps * ai);
+    const latencyS = Math.max(flops / cOps, bytesMoved / bwBps);
+    return {
+      phase, flops, bytes_moved: bytesMoved, arithmetic_intensity: ai,
+      ridge_point: ridge, peak_tops: peakTops, precision_label: precisionLabel,
+      attainable_tops: attainableOps / 1e12,
+      bottleneck: ai >= ridge ? "compute-bound" : "memory-bound",
+      latency_ms: latencyS * 1000.0,
+      throughput_tok_s: latencyS > 0 ? tokensProcessed / latencyS : 0.0
+    };
+  }
+
+  function analyze(m, hw, recipe, opts) {
+    const ctx = opts.context_length;
+    const prefillLen = Math.max(1, Math.min(opts.prefill_length || Math.min(ctx, 2048), ctx));
+    const B = opts.batch_size || 1;
+    const budgetGb = opts.memory_budget_gb != null ? opts.memory_budget_gb : (hw.total_memory_gb * hw.usable_memory_ratio);
+
+    const backboneParams = countBackboneParams(m);
+    const [vocabOrig, vocabEff, lmHeadEff] = countVocabParams(m, recipe.vocab_svd_rank);
+    const frontendParams = countFrontendParams(m);
+
+    const vb = recipe.vocab_bits != null ? recipe.vocab_bits : recipe.weight_bits;
+    const wBpp = effectiveBits(recipe.weight_bits) / 8.0;
+    const vBpp = effectiveBits(vb) / 8.0;
+    const kvBpp = effectiveBits(recipe.kv_bits) / 8.0;
+
+    const backboneBytes = backboneParams * wBpp;
+    const vocabBytes = vocabEff * vBpp;
+    const frontendBytes = frontendParams * wBpp;
+    const activeDecWeightBytes = backboneBytes + (lmHeadEff * vBpp);
+
+    const kvSelfBytes = 2.0 * m.num_hidden_layers * m.num_key_value_heads * m.head_dim * ctx * B * kvBpp;
+    const kvCrossBytes = (m.has_cross_attention && m.frontend)
+      ? 2.0 * m.num_hidden_layers * m.num_key_value_heads * m.head_dim * m.frontend.default_tokens * B * kvBpp
+      : 0.0;
+    const kvTotalBytes = kvSelfBytes + kvCrossBytes;
+
+    const totalWeightBytes = backboneBytes + vocabBytes + frontendBytes;
+    const chunk = Math.min(Math.max(1, prefillLen), 512);
+    const actElemBytes = Math.max(1.0, recipe.activation_bits / 8.0);
+    const actBytes = (B * chunk * (4 * m.hidden_size + m.intermediate_size) * actElemBytes)
+      + (B * m.vocab_size * 4.0)
+      + Math.max(64.0 * 1024 * 1024, 0.04 * totalWeightBytes);
+
+    const totalBytes = totalWeightBytes + kvTotalBytes + actBytes;
+
+    const memory = {
+      backbone_params: backboneParams,
+      vocab_params_original: vocabOrig,
+      vocab_params_effective: vocabEff,
+      frontend_params: frontendParams,
+      total_params_original: backboneParams + vocabOrig + frontendParams,
+      total_params_effective: backboneParams + vocabEff + frontendParams,
+      backbone_weights_gb: backboneBytes / BYTES_PER_GIB,
+      vocab_weights_gb: vocabBytes / BYTES_PER_GIB,
+      frontend_weights_gb: frontendBytes / BYTES_PER_GIB,
+      kv_cache_self_gb: kvSelfBytes / BYTES_PER_GIB,
+      kv_cache_cross_gb: kvCrossBytes / BYTES_PER_GIB,
+      kv_cache_total_gb: kvTotalBytes / BYTES_PER_GIB,
+      activation_overhead_gb: actBytes / BYTES_PER_GIB,
+      total_memory_gb: totalBytes / BYTES_PER_GIB,
+      vocab_share_of_weights_pct: totalWeightBytes > 0 ? (vocabBytes / totalWeightBytes) * 100.0 : 0.0,
+      vocab_share_of_total_pct: totalBytes > 0 ? (vocabBytes / totalBytes) * 100.0 : 0.0,
+      kv_share_of_total_pct: totalBytes > 0 ? (kvTotalBytes / totalBytes) * 100.0 : 0.0,
+      vocab_svd_compression_ratio: vocabEff > 0 ? vocabOrig / vocabEff : 1.0
+    };
+
+    const qDim = m.num_attention_heads * m.head_dim;
+    const decodeFlops = (2.0 * (backboneParams + lmHeadEff) * B)
+      + (4.0 * m.num_hidden_layers * qDim * ctx * B)
+      + ((m.has_cross_attention && m.frontend) ? 4.0 * m.num_hidden_layers * qDim * m.frontend.default_tokens * B : 0.0);
+    const decodeBytes = activeDecWeightBytes + kvTotalBytes;
+    const decode = evalRooflinePhase("decode", decodeFlops, decodeBytes, B, hw, recipe);
+
+    const frontendFlops = m.frontend
+      ? (2.0 * frontendParams * m.frontend.default_tokens * B) + (4.0 * m.frontend.num_layers * m.frontend.hidden_size * (m.frontend.default_tokens ** 2) * B)
+      : 0.0;
+    const prefillFlops = (2.0 * backboneParams * prefillLen * B)
+      + (2.0 * lmHeadEff * B)
+      + (2.0 * m.num_hidden_layers * qDim * (prefillLen ** 2) * B)
+      + frontendFlops;
+    const prefillKvWrite = 2.0 * m.num_hidden_layers * m.num_key_value_heads * m.head_dim * prefillLen * B * kvBpp;
+    const prefillBytes = activeDecWeightBytes + frontendBytes + prefillKvWrite;
+    const prefill = evalRooflinePhase("prefill", prefillFlops, prefillBytes, prefillLen * B, hw, recipe);
+
+    const utilizationPct = budgetGb > 0 ? (memory.total_memory_gb / budgetGb) * 100.0 : Infinity;
+    const oomStatus = memory.total_memory_gb > budgetGb ? "OOM" : (utilizationPct >= 80.0 ? "TIGHT" : "OK");
+    const fixedGb = memory.backbone_weights_gb + memory.vocab_weights_gb + memory.frontend_weights_gb + memory.kv_cache_cross_gb + memory.activation_overhead_gb;
+    const kvPerTokGb = (2.0 * m.num_hidden_layers * m.num_key_value_heads * m.head_dim * B * kvBpp) / BYTES_PER_GIB;
+    const remGb = budgetGb - fixedGb;
+    const maxContextBeforeOom = (remGb > 0 && kvPerTokGb > 0) ? Math.floor(remGb / kvPerTokGb) : 0;
+
+    let rtf = null;
+    let audioEncoderMs = null;
+    if ((m.modality === "asr_enc_dec" || m.modality === "asr_llm") && m.frontend) {
+      const enc = evalRooflinePhase("prefill", frontendFlops, Math.max(frontendBytes, 1.0), m.frontend.default_tokens * B, hw, recipe);
+      audioEncoderMs = enc.latency_ms;
+      const uttToks = m.audio_chunk_seconds * m.speech_tokens_per_sec;
+      const totalAsrS = (audioEncoderMs / 1000.0) + (decode.throughput_tok_s > 0 ? uttToks / decode.throughput_tok_s : 0.0);
+      rtf = totalAsrS / m.audio_chunk_seconds;
+    }
+
+    return {
+      model: m, hardware: hw, recipe, context_length: ctx, prefill_length: prefillLen,
+      batch_size: B, memory_budget_gb: budgetGb, memory, prefill, decode,
+      utilization_pct: utilizationPct, oom_status: oomStatus,
+      oom_margin_gb: budgetGb - memory.total_memory_gb,
+      max_context_before_oom: maxContextBeforeOom,
+      rtf, audio_encoder_ms: audioEncoderMs,
+      quality_proxy_score: estimateQualityProxy(m, recipe)
+    };
+  }
+
+  function buildRecipeMatrix() {
+    const bases = [
+      { name: "FP16 + KV16", weight_bits: 16, activation_bits: 16, kv_bits: 16, vocab_bits: 16 },
+      { name: "W8A16 + KV16", weight_bits: 8, activation_bits: 16, kv_bits: 16, vocab_bits: 8 },
+      { name: "W8A16 + KV8", weight_bits: 8, activation_bits: 16, kv_bits: 8, vocab_bits: 8 },
+      { name: "W4A16 + KV8", weight_bits: 4, activation_bits: 16, kv_bits: 8, vocab_bits: 8 },
+      { name: "W4A8 + KV8", weight_bits: 4, activation_bits: 8, kv_bits: 8, vocab_bits: 8 },
+      { name: "INT4 + KV4", weight_bits: 4, activation_bits: 8, kv_bits: 4, vocab_bits: 4 }
+    ];
+    const ranks = [null, 128, 64, 32, 16];
+    const out = [];
+    for (const b of bases) {
+      for (const r of ranks) {
+        out.push({
+          ...b,
+          vocab_svd_rank: r,
+          name: r ? `${b.name} + SVD-r${r}` : b.name
+        });
+      }
+    }
+    return out;
+  }
+
+  function dominates(a, b) {
+    const noWorse = (a.decode.throughput_tok_s >= b.decode.throughput_tok_s - 1e-9)
+      && (a.quality_proxy_score >= b.quality_proxy_score - 1e-9)
+      && (a.memory.total_memory_gb <= b.memory.total_memory_gb + 1e-9);
+    const strictly = (a.decode.throughput_tok_s > b.decode.throughput_tok_s + 1e-9)
+      || (a.quality_proxy_score > b.quality_proxy_score + 1e-9)
+      || (a.memory.total_memory_gb < b.memory.total_memory_gb - 1e-9);
+    return noWorse && strictly;
+  }
+
+  function recommendRecipes(m, hw, opts) {
+    const all = buildRecipeMatrix().map((rec) => analyze(m, hw, rec, opts));
+    const feasible = all.filter((r) => r.oom_status !== "OOM");
+    const budgetGb = opts.memory_budget_gb;
+
+    if (!feasible.length) {
+      const smallest = all.reduce((a, b) => (a.memory.total_memory_gb < b.memory.total_memory_gb ? a : b));
+      return {
+        all, feasible: [], frontier: [], recommended: null, fastest: null, smallest: null,
+        warning: `All ${all.length} recipes OOM at ${opts.context_length.toLocaleString()} ctx within ${budgetGb.toFixed(2)} GB. Smallest (${smallest.recipe.name}) needs ${smallest.memory.total_memory_gb.toFixed(2)} GB (max ctx ${smallest.max_context_before_oom.toLocaleString()}).`
+      };
+    }
+
+    const frontier = feasible.filter((c) => !feasible.some((o) => o !== c && dominates(o, c)));
+    frontier.sort((a, b) => (b.quality_proxy_score - a.quality_proxy_score) || (b.decode.throughput_tok_s - a.decode.throughput_tok_s) || (a.memory.total_memory_gb - b.memory.total_memory_gb));
+
+    const fastest = feasible.reduce((a, b) => (b.decode.throughput_tok_s > a.decode.throughput_tok_s ? b : a));
+    const smallest = feasible.reduce((a, b) => (b.memory.total_memory_gb < a.memory.total_memory_gb ? b : a));
+
+    const maxT = Math.max(...frontier.map((r) => r.decode.throughput_tok_s));
+    const minT = Math.min(...frontier.map((r) => r.decode.throughput_tok_s));
+    const utility = (r) => {
+      const qTerm = Math.max(0.0, (r.quality_proxy_score - 80.0) / 20.0);
+      const tTerm = maxT > minT ? (r.decode.throughput_tok_s - minT) / (maxT - minT) : 1.0;
+      const headroom = Math.max(0.0, Math.min(1.0, (budgetGb - r.memory.total_memory_gb) / budgetGb));
+      const tightPen = r.oom_status === "TIGHT" ? 0.14 : 0.0;
+      return 0.58 * qTerm + 0.28 * tTerm + 0.14 * headroom - tightPen;
+    };
+    const recommended = frontier.reduce((a, b) => (utility(b) > utility(a) ? b : a));
+    const warning = recommended.oom_status === "TIGHT"
+      ? `Tight memory fit (${recommended.utilization_pct.toFixed(1)}% of ${budgetGb.toFixed(2)} GB budget); consider shorter context or stronger KV/SVD compression.`
+      : null;
+
+    return { all, feasible, frontier, recommended, fastest, smallest, warning };
+  }
+
+  /* =========================================================================
+   * 3. Application State & DOM Wiring
+   * ========================================================================= */
+  const modelsMap = new Map();
+  PRESETS.models.forEach((entry) => {
+    const spec = parseHFConfig(entry.config, { id: entry.id, name: entry.name, hf_repo: entry.hf_repo });
+    modelsMap.set(spec.model_id, spec);
+  });
+
+  const hardwareMap = new Map();
+  PRESETS.hardware.forEach((h) => hardwareMap.set(h.id, h));
+
+  const state = {
+    modelId: "qwen3-1.7b",
+    hardwareId: "apple-m4-24gb",
+    customHw: false,
+    customBw: 102,
+    customTops: 80,
+    customRam: 12,
+    customRatio: 75,
+    contextLength: 8192,
+    prefillLength: 2048,
+    batchSize: 1,
+    budgetGb: 18.0,
+    weightBits: 4,
+    actBits: 16,
+    kvBits: 8,
+    vocabBits: 8,
+    svdRank: 0
+  };
+
+  const $ = (id) => document.getElementById(id);
+
+  function populateDropdowns() {
+    const mSel = $("model-select");
+    mSel.innerHTML = "";
+    const groups = { llm: "LLM (Decoder-Only)", vlm: "Vision-Language (VLM)", asr_enc_dec: "Speech-ASR (Enc-Dec)", asr_llm: "Speech-ASR (Audio-LLM)" };
+    const byMod = {};
+    for (const m of modelsMap.values()) {
+      (byMod[m.modality] ||= []).push(m);
+    }
+    for (const [mod, label] of Object.entries(groups)) {
+      if (!byMod[mod]) continue;
+      const og = document.createElement("optgroup");
+      og.label = label;
+      for (const m of byMod[mod]) {
+        const opt = document.createElement("option");
+        opt.value = m.model_id;
+        opt.textContent = m.name;
+        if (m.model_id === state.modelId) opt.selected = true;
+        og.appendChild(opt);
+      }
+      mSel.appendChild(og);
+    }
+
+    const hSel = $("hardware-select");
+    hSel.innerHTML = "";
+    const byCat = {};
+    for (const h of hardwareMap.values()) {
+      (byCat[h.category] ||= []).push(h);
+    }
+    for (const [cat, items] of Object.entries(byCat)) {
+      const og = document.createElement("optgroup");
+      og.label = cat;
+      for (const h of items) {
+        const opt = document.createElement("option");
+        opt.value = h.id;
+        opt.textContent = h.name;
+        if (h.id === state.hardwareId) opt.selected = true;
+        og.appendChild(opt);
+      }
+      hSel.appendChild(og);
+    }
+  }
+
+  function currentHardware() {
+    if (!state.customHw) return hardwareMap.get(state.hardwareId);
+    const tops = state.customTops;
+    return {
+      id: "custom-npu",
+      name: `Custom NPU (${tops} TOPS, ${state.customBw} GB/s)`,
+      category: "Custom NPU",
+      memory_type: "Custom Unified / LPDDR",
+      total_memory_gb: state.customRam,
+      usable_memory_ratio: state.customRatio / 100.0,
+      memory_bandwidth_gbps: state.customBw,
+      peak_fp16_tflops: Math.round(tops * 0.5 * 10) / 10,
+      peak_int8_tops: tops,
+      peak_int4_tops: tops * 2.0,
+      notes: "Interactive custom edge NPU / SoC envelope (FP16 assumed 0.5x INT8 TOPS; INT4 2x INT8 TOPS)."
+    };
+  }
+
+  function syncBudgetFromHardware() {
+    const hw = currentHardware();
+    const usable = Math.round(hw.total_memory_gb * hw.usable_memory_ratio * 10) / 10;
+    state.budgetGb = usable;
+    const slider = $("budget-slider");
+    slider.max = String(Math.max(48, Math.ceil(hw.total_memory_gb * 1.2)));
+    slider.value = String(usable);
+  }
+
+  function currentRecipe() {
+    const label = `W${state.weightBits}A${state.actBits} + KV${state.kvBits}` + (state.svdRank ? ` + SVD-r${state.svdRank}` : "");
+    return {
+      name: label,
+      weight_bits: state.weightBits,
+      activation_bits: state.actBits,
+      kv_bits: state.kvBits,
+      vocab_bits: state.vocabBits,
+      vocab_svd_rank: state.svdRank || null
+    };
+  }
+
+  function syncSegmentedControls() {
+    document.querySelectorAll(".segmented").forEach((seg) => {
+      const group = seg.dataset.group;
+      const cur = String(state[group]);
+      seg.querySelectorAll(".seg-btn").forEach((btn) => {
+        btn.classList.remove("active", "active-svd");
+        if (btn.dataset.val === cur) {
+          btn.classList.add(group === "svdRank" ? "active-svd" : "active");
+        }
+      });
+    });
+    $("w-bits-label").textContent = state.weightBits === 16 ? "FP16" : `W${state.weightBits}`;
+    $("a-bits-label").textContent = `A${state.actBits}`;
+    $("kv-bits-label").textContent = `KV${state.kvBits}`;
+    $("v-bits-label").textContent = state.vocabBits === 16 ? "FP16" : `${state.vocabBits}-bit`;
+  }
+
+  /* =========================================================================
+   * 4. SVG Visualizations (Roofline Log-Log Plot & Context Memory Wall Curve)
+   * ========================================================================= */
+  function fmtNum(n, digits = 1) {
+    if (!Number.isFinite(n)) return "∞";
+    return n >= 1000 ? n.toLocaleString(undefined, { maximumFractionDigits: 0 }) : n.toFixed(digits);
+  }
+
+  function fmtParams(p) {
+    if (p >= 1e9) return `${(p / 1e9).toFixed(2)}B`;
+    return `${(p / 1e6).toFixed(0)}M`;
+  }
+
+  function renderRooflineSVG(report, fp16Baseline) {
+    const svg = $("roofline-svg");
+    const W = 640, H = 330;
+    const pad = { l: 58, r: 24, t: 24, b: 44 };
+    const pw = W - pad.l - pad.r;
+    const ph = H - pad.t - pad.b;
+
+    const bw = report.hardware.memory_bandwidth_gbps;
+    const peak = report.decode.peak_tops;
+    const ridge = report.decode.ridge_point;
+
+    // Log10 domain: X = AI [0.25 .. 20000], Y = TOP/s [0.02 .. max(peak*2.2, 200)]
+    const minX = 0.25;
+    const maxX = Math.max(20000, report.prefill.arithmetic_intensity * 2.5, ridge * 10);
+    const minY = 0.02;
+    const maxY = Math.max(peak * 2.4, 20);
+
+    const sx = (x) => pad.l + ((Math.log10(Math.max(minX, Math.min(maxX, x))) - Math.log10(minX)) / (Math.log10(maxX) - Math.log10(minX))) * pw;
+    const sy = (y) => pad.t + ph - ((Math.log10(Math.max(minY, Math.min(maxY, y))) - Math.log10(minY)) / (Math.log10(maxY) - Math.log10(minY))) * ph;
+
+    // Grid lines
+    const xTicks = [0.5, 1, 2, 5, 10, 50, 100, 500, 1000, 5000, 10000].filter((v) => v >= minX && v <= maxX);
+    const yTicks = [0.05, 0.1, 0.5, 1, 5, 10, 50, 100, 500].filter((v) => v >= minY && v <= maxY);
+
+    let gridSvg = "";
+    xTicks.forEach((v) => {
+      const x = sx(v);
+      gridSvg += `<line x1="${x}" y1="${pad.t}" x2="${x}" y2="${pad.t + ph}" stroke="#1c2432" stroke-width="1"/>`;
+      gridSvg += `<text x="${x}" y="${pad.t + ph + 16}" fill="#64758c" font-family="var(--font-mono)" font-size="10" text-anchor="middle">${v >= 1000 ? (v / 1000) + "k" : v}</text>`;
+    });
+    yTicks.forEach((v) => {
+      const y = sy(v);
+      gridSvg += `<line x1="${pad.l}" y1="${y}" x2="${pad.l + pw}" y2="${y}" stroke="#1c2432" stroke-width="1"/>`;
+      gridSvg += `<text x="${pad.l - 8}" y="${y + 3.5}" fill="#64758c" font-family="var(--font-mono)" font-size="10" text-anchor="end">${v}</text>`;
+    });
+
+    // Roofline polygon points
+    const xStart = minX;
+    const yStart = (bw * xStart) / 1000.0;
+    const ridgeX = sx(ridge);
+    const ridgeY = sy(peak);
+    const roofPath = `M ${sx(xStart)} ${sy(yStart)} L ${ridgeX} ${ridgeY} L ${sx(maxX)} ${ridgeY}`;
+
+    // Shaded regions
+    const memShade = `M ${sx(xStart)} ${pad.t + ph} L ${sx(xStart)} ${sy(yStart)} L ${ridgeX} ${ridgeY} L ${ridgeX} ${pad.t + ph} Z`;
+    const compShade = `M ${ridgeX} ${pad.t + ph} L ${ridgeX} ${ridgeY} L ${sx(maxX)} ${ridgeY} L ${sx(maxX)} ${pad.t + ph} Z`;
+
+    const decX = sx(report.decode.arithmetic_intensity);
+    const decY = sy(report.decode.attainable_tops);
+    const preX = sx(report.prefill.arithmetic_intensity);
+    const preY = sy(report.prefill.attainable_tops);
+    const baseDecX = sx(fp16Baseline.decode.arithmetic_intensity);
+    const baseDecY = sy(fp16Baseline.decode.attainable_tops);
+
+    // Smart label placement so Decode & Prefill labels never collide
+    const decLabelX = Math.min(decX + 12, pad.l + pw - 150);
+    const decLabelY = Math.max(pad.t + 26, decY - 14);
+    const preLabelX = preX > pad.l + pw - 155 ? preX - 12 : preX + 12;
+    const preAnchor = preX > pad.l + pw - 155 ? "end" : "start";
+    const preLabelY = preY + 22 > pad.t + ph - 12 ? preY - 14 : preY + 22;
+
+    svg.innerHTML = `
+      <defs>
+        <linearGradient id="memGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#2dd4bf" stop-opacity="0.14"/>
+          <stop offset="100%" stop-color="#2dd4bf" stop-opacity="0.01"/>
+        </linearGradient>
+        <linearGradient id="compGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#f5a623" stop-opacity="0.14"/>
+          <stop offset="100%" stop-color="#f5a623" stop-opacity="0.01"/>
+        </linearGradient>
+      </defs>
+      ${gridSvg}
+      <path d="${memShade}" fill="url(#memGrad)"/>
+      <path d="${compShade}" fill="url(#compGrad)"/>
+      <line x1="${ridgeX}" y1="${pad.t}" x2="${ridgeX}" y2="${pad.t + ph}" stroke="#f5a623" stroke-width="1.2" stroke-dasharray="4 4" opacity="0.65"/>
+      <text x="${ridgeX + 6}" y="${pad.t + 14}" fill="#f5a623" font-family="var(--font-mono)" font-size="10.5" font-weight="700">RIDGE ${ridge.toFixed(1)} OP/B</text>
+      <text x="${pad.l + 8}" y="${pad.t + ph - 10}" fill="#2dd4bf" opacity="0.7" font-family="var(--font-mono)" font-size="9.5" letter-spacing="0.08em">MEMORY-BOUND (${bw} GB/s)</text>
+      <text x="${pad.l + pw - 8}" y="${pad.t + ph - 10}" fill="#f5a623" opacity="0.75" font-family="var(--font-mono)" font-size="9.5" letter-spacing="0.08em" text-anchor="end">COMPUTE-BOUND (${peak.toFixed(1)} ${report.decode.precision_label} TOP/s)</text>
+      <path d="${roofPath}" fill="none" stroke="#f5a623" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+
+      <!-- FP16 baseline ghost decode point -->
+      <circle cx="${baseDecX}" cy="${baseDecY}" r="4.5" fill="none" stroke="#98a8be" stroke-width="1.4" stroke-dasharray="2 2" opacity="0.8"/>
+      <text x="${baseDecX}" y="${Math.min(pad.t + ph - 22, baseDecY + 16)}" fill="#98a8be" font-family="var(--font-mono)" font-size="9.5" text-anchor="middle">FP16 dec</text>
+
+      <!-- Active Decode point -->
+      <line x1="${decX}" y1="${decY}" x2="${decX}" y2="${pad.t + ph}" stroke="#2dd4bf" stroke-width="1" stroke-dasharray="3 3" opacity="0.5"/>
+      <circle cx="${decX}" cy="${decY}" r="7" fill="rgba(45,212,191,0.22)"/>
+      <circle cx="${decX}" cy="${decY}" r="4.5" fill="#2dd4bf" stroke="#0b0e14" stroke-width="1.5"/>
+      <text x="${decLabelX}" y="${decLabelY}" fill="#2dd4bf" font-family="var(--font-mono)" font-size="11" font-weight="700">DECODE (${report.decode.arithmetic_intensity.toFixed(2)} OP/B)</text>
+      <text x="${decLabelX}" y="${decLabelY + 13}" fill="#98a8be" font-family="var(--font-mono)" font-size="10">${report.decode.attainable_tops.toFixed(2)} TOP/s · ${fmtNum(report.decode.throughput_tok_s, 1)} tok/s</text>
+
+      <!-- Active Prefill point -->
+      <line x1="${preX}" y1="${preY}" x2="${preX}" y2="${pad.t + ph}" stroke="#fb7185" stroke-width="1" stroke-dasharray="3 3" opacity="0.5"/>
+      <circle cx="${preX}" cy="${preY}" r="7" fill="rgba(251,113,133,0.24)"/>
+      <circle cx="${preX}" cy="${preY}" r="4.5" fill="#fb7185" stroke="#0b0e14" stroke-width="1.5"/>
+      <text x="${preLabelX}" y="${preLabelY}" fill="#fb7185" font-family="var(--font-mono)" font-size="11" font-weight="700" text-anchor="${preAnchor}">PREFILL (${fmtNum(report.prefill.arithmetic_intensity, 0)} OP/B)</text>
+      <text x="${preLabelX}" y="${preLabelY + 13}" fill="#98a8be" font-family="var(--font-mono)" font-size="10" text-anchor="${preAnchor}">${report.prefill.attainable_tops.toFixed(1)} TOP/s · ${fmtNum(report.prefill.throughput_tok_s, 0)} tok/s</text>
+
+      <!-- Axes Labels -->
+      <text x="${pad.l + pw / 2}" y="${H - 8}" fill="#98a8be" font-family="var(--font-mono)" font-size="10.5" text-anchor="middle">Arithmetic Intensity (OPs / Byte, log scale)</text>
+      <text x="15" y="${pad.t + ph / 2}" fill="#98a8be" font-family="var(--font-mono)" font-size="10.5" text-anchor="middle" transform="rotate(-90 15 ${pad.t + ph / 2})">Attainable Performance (TOP/s, log)</text>
+    `;
+  }
+
+  function renderContextCurveSVG(model, hw, recipe, budgetGb, currentCtx) {
+    const svg = $("context-svg");
+    const W = 490, H = 330;
+    const pad = { l: 50, r: 22, t: 24, b: 44 };
+    const pw = W - pad.l - pad.r;
+    const ph = H - pad.t - pad.b;
+
+    const pts = CONTEXT_GRID.map((c) => {
+      const r = analyze(model, hw, recipe, {
+        context_length: c, prefill_length: Math.min(c, 2048), batch_size: state.batchSize, memory_budget_gb: budgetGb
+      });
+      return { ctx: c, total: r.memory.total_memory_gb, kv: r.memory.kv_cache_total_gb, weights: r.memory.total_memory_gb - r.memory.kv_cache_total_gb, oom: r.oom_status, tokS: r.decode.throughput_tok_s };
+    });
+
+    const maxMem = Math.max(budgetGb * 1.25, ...pts.map((p) => p.total * 1.12), 2.0);
+    const sx = (idx) => pad.l + (idx / (pts.length - 1)) * pw;
+    const sy = (gb) => pad.t + ph - (Math.min(gb, maxMem) / maxMem) * ph;
+
+    // Y gridlines
+    let grid = "";
+    const steps = 5;
+    for (let i = 0; i <= steps; i++) {
+      const val = (maxMem / steps) * i;
+      const y = sy(val);
+      grid += `<line x1="${pad.l}" y1="${y}" x2="${pad.l + pw}" y2="${y}" stroke="#1c2432" stroke-width="1"/>`;
+      grid += `<text x="${pad.l - 7}" y="${y + 3.5}" fill="#64758c" font-family="var(--font-mono)" font-size="10" text-anchor="end">${val.toFixed(1)}</text>`;
+    }
+
+    pts.forEach((p, i) => {
+      const x = sx(i);
+      grid += `<line x1="${x}" y1="${pad.t}" x2="${x}" y2="${pad.t + ph}" stroke="#1c2432" stroke-width="1"/>`;
+      grid += `<text x="${x}" y="${pad.t + ph + 16}" fill="#98a8be" font-family="var(--font-mono)" font-size="10" text-anchor="middle">${p.ctx / 1024}K</text>`;
+    });
+
+    const totalLine = pts.map((p, i) => `${i === 0 ? "M" : "L"} ${sx(i)} ${sy(p.total)}`).join(" ");
+    const totalArea = `${totalLine} L ${sx(pts.length - 1)} ${pad.t + ph} L ${sx(0)} ${pad.t + ph} Z`;
+    const kvLine = pts.map((p, i) => `${i === 0 ? "M" : "L"} ${sx(i)} ${sy(p.kv)}`).join(" ");
+    const kvArea = `${kvLine} L ${sx(pts.length - 1)} ${pad.t + ph} L ${sx(0)} ${pad.t + ph} Z`;
+
+    const budgetY = sy(budgetGb);
+
+    let dots = "";
+    pts.forEach((p, i) => {
+      const x = sx(i);
+      const y = sy(p.total);
+      const isOom = p.oom === "OOM";
+      const isCur = p.ctx === currentCtx;
+      const fill = isOom ? "#f43f5e" : (p.oom === "TIGHT" ? "#fbbf24" : "#2dd4bf");
+      dots += `<circle cx="${x}" cy="${y}" r="${isCur ? 6 : 4}" fill="${fill}" stroke="#0b0e14" stroke-width="1.5"/>`;
+      dots += `<text x="${x}" y="${Math.max(pad.t + 12, y - 9)}" fill="${fill}" font-family="var(--font-mono)" font-size="9.5" text-anchor="middle">${p.total.toFixed(1)}G</text>`;
+    });
+
+    svg.innerHTML = `
+      <defs>
+        <linearGradient id="totAreaGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#3b82f6" stop-opacity="0.25"/>
+          <stop offset="100%" stop-color="#3b82f6" stop-opacity="0.02"/>
+        </linearGradient>
+        <linearGradient id="kvAreaGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#10b981" stop-opacity="0.32"/>
+          <stop offset="100%" stop-color="#10b981" stop-opacity="0.03"/>
+        </linearGradient>
+      </defs>
+      ${grid}
+      <path d="${totalArea}" fill="url(#totAreaGrad)"/>
+      <path d="${kvArea}" fill="url(#kvAreaGrad)"/>
+      <path d="${totalLine}" fill="none" stroke="#60a5fa" stroke-width="2.2"/>
+      <path d="${kvLine}" fill="none" stroke="#10b981" stroke-width="2" stroke-dasharray="5 3"/>
+
+      <!-- OOM Budget Ceiling Line -->
+      <line x1="${pad.l}" y1="${budgetY}" x2="${pad.l + pw}" y2="${budgetY}" stroke="#f43f5e" stroke-width="1.8" stroke-dasharray="6 4"/>
+      <text x="${pad.l + pw - 4}" y="${Math.max(pad.t + 12, budgetY - 6)}" fill="#f43f5e" font-family="var(--font-mono)" font-size="10" font-weight="700" text-anchor="end">OOM CEILING (${budgetGb.toFixed(1)} GB)</text>
+
+      ${dots}
+
+      <!-- Mini Legend -->
+      <rect x="${pad.l + 8}" y="${pad.t + 6}" width="10" height="3" fill="#60a5fa"/>
+      <text x="${pad.l + 23}" y="${pad.t + 11}" fill="#98a8be" font-family="var(--font-mono)" font-size="9.5">Total Mem</text>
+      <rect x="${pad.l + 92}" y="${pad.t + 6}" width="10" height="3" fill="#10b981"/>
+      <text x="${pad.l + 107}" y="${pad.t + 11}" fill="#98a8be" font-family="var(--font-mono)" font-size="9.5">KV-Cache Only</text>
+
+      <text x="${pad.l + pw / 2}" y="${H - 8}" fill="#98a8be" font-family="var(--font-mono)" font-size="10.5" text-anchor="middle">Context Length (Tokens)</text>
+      <text x="14" y="${pad.t + ph / 2}" fill="#98a8be" font-family="var(--font-mono)" font-size="10.5" text-anchor="middle" transform="rotate(-90 14 ${pad.t + ph / 2})">Memory (GB)</text>
+    `;
+  }
+
+  /* =========================================================================
+   * 5. Render All Panels
+   * ========================================================================= */
+  function render() {
+    const model = modelsMap.get(state.modelId);
+    const hw = currentHardware();
+    const recipe = currentRecipe();
+    const opts = {
+      context_length: state.contextLength,
+      prefill_length: Math.min(state.prefillLength, state.contextLength),
+      batch_size: state.batchSize,
+      memory_budget_gb: state.budgetGb
+    };
+
+    const report = analyze(model, hw, recipe, opts);
+    const fp16Baseline = analyze(model, hw, { name: "FP16", weight_bits: 16, activation_bits: 16, kv_bits: 16, vocab_bits: 16, vocab_svd_rank: null }, opts);
+    const noSvdBaseline = analyze(model, hw, { ...recipe, vocab_svd_rank: null }, opts);
+    const pareto = recommendRecipes(model, hw, opts);
+
+    // Topbar & Model/HW spec chips
+    const modLabels = { llm: "LLM", vlm: "VLM", asr_enc_dec: "ASR Enc-Dec", asr_llm: "ASR-LLM" };
+    $("modality-pill").textContent = modLabels[model.modality] || model.modality;
+
+    const oomPill = $("oom-pill");
+    oomPill.className = "pill mono " + (report.oom_status === "OOM" ? "pill-oom" : (report.oom_status === "TIGHT" ? "pill-tight" : "pill-ok"));
+    oomPill.textContent = `${report.oom_status} · ${report.utilization_pct.toFixed(0)}%`;
+
+    $("hf-repo-tag").textContent = model.hf_repo || "custom config";
+    $("spec-params").textContent = fmtParams(report.memory.total_params_original);
+    $("spec-attn").textContent = model.attention_type;
+    $("spec-vocab").textContent = model.vocab_size.toLocaleString();
+
+    $("hw-mem-type").textContent = hw.memory_type;
+    $("spec-bw").textContent = `${hw.memory_bandwidth_gbps} GB/s`;
+    $("spec-compute").textContent = `${hw.peak_fp16_tflops} / ${hw.peak_int8_tops}`;
+    $("spec-usable").textContent = `${(hw.total_memory_gb * hw.usable_memory_ratio).toFixed(1)} GB`;
+    $("hw-notes").textContent = hw.notes;
+
+    // Slider labels
+    $("ctx-val").textContent = `${state.contextLength.toLocaleString()} tok`;
+    $("prefill-val").textContent = `${Math.min(state.prefillLength, state.contextLength).toLocaleString()} tok`;
+    $("batch-val").textContent = String(state.batchSize);
+    $("budget-val").textContent = `${state.budgetGb.toFixed(1)} GB`;
+    $("svd-ratio-label").textContent = `${report.memory.vocab_svd_compression_ratio.toFixed(1)}x`;
+    syncSegmentedControls();
+
+    // KPI Cards
+    if (report.rtf !== null) {
+      $("kpi-decode").textContent = `${report.rtf.toFixed(3)}x RTF`;
+      $("kpi-decode-sub").textContent = `${(1 / report.rtf).toFixed(1)}x RT · ${fmtNum(report.decode.throughput_tok_s, 1)} dec tok/s`;
+      $("kpi-prefill-label").textContent = "30s Audio Enc & Prefill";
+      $("kpi-prefill").textContent = `${report.audio_encoder_ms.toFixed(1)} ms`;
+      $("kpi-prefill-sub").textContent = `Prefill ${fmtNum(report.prefill.throughput_tok_s, 0)} tok/s · ${report.prefill.bottleneck}`;
+    } else {
+      $("kpi-decode").textContent = `${fmtNum(report.decode.throughput_tok_s, 1)} tok/s`;
+      $("kpi-decode-sub").textContent = `${report.decode.latency_ms.toFixed(2)} ms/tok · ${report.decode.bottleneck}`;
+      $("kpi-prefill-label").textContent = "Prefill Ceiling & TTFT";
+      $("kpi-prefill").textContent = `${fmtNum(report.prefill.throughput_tok_s, 0)} tok/s`;
+      $("kpi-prefill-sub").textContent = `TTFT ${report.prefill.latency_ms.toFixed(0)} ms · ${report.prefill.bottleneck}`;
+    }
+
+    $("kpi-mem").textContent = `${report.memory.total_memory_gb.toFixed(2)} / ${state.budgetGb.toFixed(1)} GB`;
+    $("kpi-mem-sub").textContent = report.oom_status === "OOM"
+      ? `OOM by +${Math.abs(report.oom_margin_gb).toFixed(2)} GB · Max ${report.max_context_before_oom.toLocaleString()} ctx`
+      : `Headroom +${report.oom_margin_gb.toFixed(2)} GB · Max ${report.max_context_before_oom.toLocaleString()} ctx`;
+
+    $("kpi-share").textContent = `${report.memory.vocab_share_of_total_pct.toFixed(1)}% / ${report.memory.kv_share_of_total_pct.toFixed(1)}%`;
+    $("kpi-share-sub").textContent = `Vocab ${report.memory.vocab_weights_gb.toFixed(2)} GB · KV ${report.memory.kv_cache_total_gb.toFixed(2)} GB`;
+
+    // Stacked Memory Bar
+    const m = report.memory;
+    const scaleMax = Math.max(state.budgetGb * 1.15, m.total_memory_gb * 1.05, 0.5);
+    const pct = (gb) => `${Math.max(0, (gb / scaleMax) * 100)}%`;
+    $("seg-backbone").style.width = pct(m.backbone_weights_gb);
+    $("seg-vocab").style.width = pct(m.vocab_weights_gb);
+    $("seg-frontend").style.width = pct(m.frontend_weights_gb);
+    $("seg-kv").style.width = pct(m.kv_cache_total_gb);
+    $("seg-act").style.width = pct(m.activation_overhead_gb);
+
+    const budgetPct = Math.min(98, (state.budgetGb / scaleMax) * 100);
+    $("budget-marker").style.left = `${budgetPct}%`;
+    $("budget-marker-label").textContent = `BUDGET ${state.budgetGb.toFixed(1)} GB`;
+    $("mem-summary-right").textContent = `${m.total_memory_gb.toFixed(2)} GB total (${report.utilization_pct.toFixed(1)}% of budget)`;
+
+    const legendItems = [
+      { label: "Transformer Backbone", color: "var(--accent-blue)", gb: m.backbone_weights_gb },
+      { label: "Vocab / Codebook", color: "var(--accent-magenta)", gb: m.vocab_weights_gb },
+      ...(m.frontend_weights_gb > 0 ? [{ label: model.frontend.kind === "vision" ? "Vision Encoder" : "Audio Encoder", color: "var(--accent-ochre)", gb: m.frontend_weights_gb }] : []),
+      { label: "KV-Cache", color: "var(--accent-emerald)", gb: m.kv_cache_total_gb },
+      { label: "Activations / Runtime", color: "var(--accent-steel)", gb: m.activation_overhead_gb }
+    ];
+    $("mem-legend").innerHTML = legendItems.map((it) => `
+      <div class="legend-item">
+        <div class="legend-left"><span class="swatch" style="background:${it.color}"></span><span>${it.label}</span></div>
+        <span class="mono" style="font-weight:600;">${it.gb.toFixed(2)} GB <span style="color:var(--text-muted);font-weight:400;">(${(it.gb / m.total_memory_gb * 100).toFixed(0)}%)</span></span>
+      </div>
+    `).join("");
+
+    // SVD Vocab Impact Callout
+    const savedMb = (noSvdBaseline.memory.vocab_weights_gb - m.vocab_weights_gb) * 1024;
+    const speedGain = noSvdBaseline.decode.throughput_tok_s > 0
+      ? ((report.decode.throughput_tok_s / noSvdBaseline.decode.throughput_tok_s) - 1) * 100
+      : 0;
+    if (state.svdRank) {
+      $("svd-callout").innerHTML = `
+        <span><strong style="color:var(--accent-magenta);">Rank-Adaptive SVD (r=${state.svdRank})</strong> compresses Vocab/Codebook by <strong class="mono">${m.vocab_svd_compression_ratio.toFixed(1)}x</strong> (${noSvdBaseline.memory.vocab_weights_gb.toFixed(2)} GB → ${m.vocab_weights_gb.toFixed(2)} GB).</span>
+        <span class="mono" style="color:var(--accent-cyan);">Saves ${savedMb.toFixed(0)} MB · Decode ${speedGain >= 0 ? "+" : ""}${speedGain.toFixed(1)}%</span>
+      `;
+    } else {
+      const r64Sim = analyze(model, hw, { ...recipe, vocab_svd_rank: 64 }, opts);
+      const potentialMb = (m.vocab_weights_gb - r64Sim.memory.vocab_weights_gb) * 1024;
+      $("svd-callout").innerHTML = `
+        <span>Vocab/Codebook currently takes <strong class="mono" style="color:var(--accent-magenta);">${m.vocab_weights_gb.toFixed(2)} GB (${m.vocab_share_of_weights_pct.toFixed(1)}% of weights)</strong>${model.tie_word_embeddings ? " [tied]" : " [untied 2x]"}.</span>
+        <span class="mono" style="color:var(--text-secondary);">Try SVD r=64 to save ~${potentialMb.toFixed(0)} MB</span>
+      `;
+    }
+
+    // Charts
+    $("roofline-ridge-tag").textContent = `Ridge: ${report.decode.ridge_point.toFixed(1)} OP/B (${report.decode.precision_label})`;
+    $("curve-maxctx-tag").textContent = `Max ctx: ${report.max_context_before_oom.toLocaleString()} tok`;
+    renderRooflineSVG(report, fp16Baseline);
+    renderContextCurveSVG(model, hw, recipe, state.budgetGb, state.contextLength);
+
+    // Pareto Table
+    const isAsr = model.modality === "asr_enc_dec" || model.modality === "asr_llm";
+    $("pareto-rtf-col").textContent = isAsr ? "ASR RTF" : "Prefill tok/s";
+    $("pareto-count-tag").textContent = `${pareto.frontier.length} Pareto optimal · ${pareto.feasible.length}/${pareto.all.length} fit in budget`;
+
+    const banner = $("pareto-banner");
+    if (!pareto.recommended) {
+      banner.className = "pareto-banner warn";
+      banner.innerHTML = `<span class="mono" style="color:var(--accent-coral);">${pareto.warning}</span>`;
+    } else {
+      banner.className = pareto.warning ? "pareto-banner warn" : "pareto-banner";
+      const rec = pareto.recommended;
+      banner.innerHTML = `
+        <div>
+          <strong style="color:var(--accent-cyan);">Recommended Fit:</strong>
+          <span class="mono">${rec.recipe.name}</span>
+          — <span class="mono">${rec.memory.total_memory_gb.toFixed(2)} GB</span> ·
+          <span class="mono">${fmtNum(rec.decode.throughput_tok_s, 1)} tok/s</span> ·
+          Quality proxy <span class="mono">${rec.quality_proxy_score.toFixed(1)}</span>
+          ${pareto.warning ? `<div class="hint" style="color:var(--accent-amber);">${pareto.warning}</div>` : ""}
+        </div>
+        <button id="apply-rec-btn" class="btn btn-accent">Apply Recommended</button>
+      `;
+      $("apply-rec-btn").onclick = () => applyRecipe(rec.recipe);
+    }
+
+    const rowsToShow = pareto.frontier.length ? pareto.frontier : pareto.all.slice(0, 8);
+    const tbody = $("pareto-tbody");
+    tbody.innerHTML = "";
+    rowsToShow.forEach((r) => {
+      const tr = document.createElement("tr");
+      const isActive = r.recipe.weight_bits === state.weightBits
+        && r.recipe.activation_bits === state.actBits
+        && r.recipe.kv_bits === state.kvBits
+        && r.recipe.vocab_bits === state.vocabBits
+        && (r.recipe.vocab_svd_rank || 0) === state.svdRank;
+      if (isActive) tr.className = "selected-row";
+
+      let badges = "";
+      if (pareto.recommended && r.recipe.name === pareto.recommended.recipe.name) badges += `<span class="badge badge-rec">Rec</span>`;
+      if (pareto.fastest && r.recipe.name === pareto.fastest.recipe.name) badges += `<span class="badge badge-fast">Fastest</span>`;
+      if (pareto.smallest && r.recipe.name === pareto.smallest.recipe.name) badges += `<span class="badge badge-small">Smallest</span>`;
+
+      const statusColor = r.oom_status === "OOM" ? "var(--accent-coral)" : (r.oom_status === "TIGHT" ? "var(--accent-amber)" : "var(--accent-emerald)");
+      const col6 = isAsr && r.rtf !== null ? `${r.rtf.toFixed(3)}x` : fmtNum(r.prefill.throughput_tok_s, 0);
+
+      tr.innerHTML = `
+        <td class="mono" style="font-weight:600;">${r.recipe.name}${badges}</td>
+        <td class="mono">${r.memory.total_memory_gb.toFixed(2)}</td>
+        <td class="mono" style="color:var(--accent-magenta);">${r.memory.vocab_weights_gb.toFixed(2)}</td>
+        <td class="mono" style="color:var(--accent-emerald);">${r.memory.kv_cache_total_gb.toFixed(2)}</td>
+        <td class="mono" style="color:var(--accent-cyan);font-weight:700;">${fmtNum(r.decode.throughput_tok_s, 1)}</td>
+        <td class="mono">${col6}</td>
+        <td class="mono">${r.quality_proxy_score.toFixed(1)}</td>
+        <td class="mono" style="color:${statusColor};font-weight:700;">${r.oom_status}</td>
+      `;
+      tr.onclick = () => applyRecipe(r.recipe);
+      tbody.appendChild(tr);
+    });
+  }
+
+  function applyRecipe(rec) {
+    state.weightBits = rec.weight_bits;
+    state.actBits = rec.activation_bits;
+    state.kvBits = rec.kv_bits;
+    state.vocabBits = rec.vocab_bits != null ? rec.vocab_bits : rec.weight_bits;
+    state.svdRank = rec.vocab_svd_rank || 0;
+    render();
+  }
+
+  /* =========================================================================
+   * 6. Event Listeners & Custom HF Modal
+   * ========================================================================= */
+  function bindEvents() {
+    $("model-select").addEventListener("change", (e) => {
+      state.modelId = e.target.value;
+      const m = modelsMap.get(state.modelId);
+      if (m.modality === "asr_enc_dec" && state.contextLength > 4096) {
+        state.contextLength = 2048;
+        $("ctx-slider").value = "2048";
+      }
+      render();
+    });
+
+    $("hardware-select").addEventListener("change", (e) => {
+      state.hardwareId = e.target.value;
+      state.customHw = false;
+      $("custom-hw-toggle").checked = false;
+      $("custom-hw-box").classList.remove("open");
+      syncBudgetFromHardware();
+      render();
+    });
+
+    $("custom-hw-toggle").addEventListener("change", (e) => {
+      state.customHw = e.target.checked;
+      $("custom-hw-box").classList.toggle("open", state.customHw);
+      syncBudgetFromHardware();
+      render();
+    });
+
+    const bindRange = (id, key, labelId, suffix, syncBudget = false) => {
+      $(id).addEventListener("input", (e) => {
+        state[key] = parseFloat(e.target.value);
+        if (labelId) $(labelId).textContent = `${state[key]}${suffix}`;
+        if (syncBudget) syncBudgetFromHardware();
+        render();
+      });
+    };
+    bindRange("custom-bw", "customBw", "custom-bw-val", " GB/s");
+    bindRange("custom-tops", "customTops", "custom-tops-val", " TOPS");
+    bindRange("custom-ram", "customRam", "custom-ram-val", " GB", true);
+    bindRange("custom-ratio", "customRatio", "custom-ratio-val", "%", true);
+
+    $("ctx-slider").addEventListener("input", (e) => {
+      state.contextLength = parseInt(e.target.value, 10);
+      document.querySelectorAll("#ctx-presets .mini-chip").forEach((c) => {
+        c.classList.toggle("active", parseInt(c.dataset.ctx, 10) === state.contextLength);
+      });
+      render();
+    });
+
+    $("ctx-presets").addEventListener("click", (e) => {
+      const btn = e.target.closest(".mini-chip");
+      if (!btn) return;
+      state.contextLength = parseInt(btn.dataset.ctx, 10);
+      $("ctx-slider").value = String(state.contextLength);
+      document.querySelectorAll("#ctx-presets .mini-chip").forEach((c) => c.classList.toggle("active", c === btn));
+      render();
+    });
+
+    $("prefill-slider").addEventListener("input", (e) => {
+      state.prefillLength = parseInt(e.target.value, 10);
+      render();
+    });
+
+    $("batch-slider").addEventListener("input", (e) => {
+      state.batchSize = parseInt(e.target.value, 10);
+      render();
+    });
+
+    $("budget-slider").addEventListener("input", (e) => {
+      state.budgetGb = parseFloat(e.target.value);
+      render();
+    });
+
+    $("recipe-presets").addEventListener("click", (e) => {
+      const btn = e.target.closest(".mini-chip");
+      if (!btn) return;
+      document.querySelectorAll("#recipe-presets .mini-chip").forEach((c) => c.classList.toggle("active", c === btn));
+      state.weightBits = parseFloat(btn.dataset.w);
+      state.actBits = parseInt(btn.dataset.a, 10);
+      state.kvBits = parseFloat(btn.dataset.kv);
+      state.vocabBits = parseFloat(btn.dataset.v);
+      render();
+    });
+
+    document.querySelectorAll(".segmented").forEach((seg) => {
+      seg.addEventListener("click", (e) => {
+        const btn = e.target.closest(".seg-btn");
+        if (!btn) return;
+        const group = seg.dataset.group;
+        state[group] = parseInt(btn.dataset.val, 10);
+        render();
+      });
+    });
+
+    $("reset-btn").addEventListener("click", () => {
+      Object.assign(state, {
+        modelId: "qwen3-1.7b", hardwareId: "apple-m4-24gb", customHw: false,
+        contextLength: 8192, prefillLength: 2048, batchSize: 1,
+        weightBits: 4, actBits: 16, kvBits: 8, vocabBits: 8, svdRank: 0
+      });
+      $("custom-hw-toggle").checked = false;
+      $("custom-hw-box").classList.remove("open");
+      $("ctx-slider").value = "8192";
+      $("prefill-slider").value = "2048";
+      $("batch-slider").value = "1";
+      populateDropdowns();
+      syncBudgetFromHardware();
+      render();
+    });
+
+    // HF config.json modal
+    const modal = $("hf-modal");
+    const errEl = $("hf-modal-error");
+    $("open-hf-modal").onclick = () => { errEl.textContent = ""; modal.classList.add("open"); };
+    $("close-hf-modal").onclick = () => modal.classList.remove("open");
+    modal.addEventListener("click", (e) => { if (e.target === modal) modal.classList.remove("open"); });
+
+    $("hf-sample-btn").onclick = () => {
+      $("hf-json-input").value = JSON.stringify({
+        model_type: "llama",
+        _name_or_path: "Custom-Llama-7B-GQA",
+        hidden_size: 4096,
+        num_hidden_layers: 32,
+        num_attention_heads: 32,
+        num_key_value_heads: 8,
+        head_dim: 128,
+        intermediate_size: 14336,
+        vocab_size: 128256,
+        max_position_embeddings: 131072,
+        tie_word_embeddings: false
+      }, null, 2);
+      errEl.textContent = "";
+    };
+
+    function registerAndSelectCustom(parsedObj, name, hfRepo = "") {
+      const spec = parseHFConfig(parsedObj, { name, hf_repo: hfRepo });
+      modelsMap.set(spec.model_id, spec);
+      state.modelId = spec.model_id;
+      populateDropdowns();
+      modal.classList.remove("open");
+      render();
+    }
+
+    $("hf-apply-json-btn").onclick = () => {
+      errEl.textContent = "";
+      try {
+        const obj = JSON.parse($("hf-json-input").value);
+        registerAndSelectCustom(obj, obj._name_or_path || obj.model_type || "Custom HF Model");
+      } catch (err) {
+        errEl.textContent = `Parse error: ${err.message}`;
+      }
+    };
+
+    $("hf-fetch-btn").onclick = async () => {
+      errEl.textContent = "";
+      const repo = $("hf-repo-input").value.trim().replace(/^\/|\/$/g, "");
+      if (!repo || !repo.includes("/")) {
+        errEl.textContent = "Enter repo in 'org/model' format (e.g. Qwen/Qwen2.5-0.5B-Instruct).";
+        return;
+      }
+      $("hf-fetch-btn").textContent = "Fetching...";
+      try {
+        const resp = await fetch(`https://huggingface.co/${repo}/resolve/main/config.json`);
+        if (!resp.ok) throw new Error(`HTTP ${resp.status} from Hugging Face Hub`);
+        const obj = await resp.json();
+        $("hf-json-input").value = JSON.stringify(obj, null, 2);
+        registerAndSelectCustom(obj, repo.split("/").pop(), repo);
+      } catch (err) {
+        errEl.textContent = `Fetch failed (${err.message}). If offline or blocked by CORS, paste config.json directly below.`;
+      } finally {
+        $("hf-fetch-btn").textContent = "Fetch Hub";
+      }
+    };
+  }
+
+  populateDropdowns();
+  syncBudgetFromHardware();
+  bindEvents();
+  render();
+})();
+</script>
+</body>
+</html>
